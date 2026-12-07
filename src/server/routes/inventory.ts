@@ -110,8 +110,9 @@ export function registerInventory(app: FastifyInstance): void {
       const like = likeTerm(term)
       params.push(like, like, like, like, like)
     }
-    const sort = SORTS[query.sort || 'expiry'] || SORTS.expiry
-    const dir = query.dir === 'desc' ? 'DESC' : 'ASC'
+    const column = query.sort ? SORTS[query.sort] : ''
+    const sort = column || 'i.expiry_date'
+    const dir = column ? (query.dir === 'desc' ? 'DESC' : 'ASC') : 'ASC'
     const nulls = sort === 'i.expiry_date' || sort === 'i.purchased_at' || sort === 'i.weight' || sort === 'i.price_per_kg' ? `(${sort} IS NULL), ` : ''
     const offset = Math.max(0, Number(query.offset) || 0)
     const rows = await many<InventoryRow>(`${SELECT} WHERE ${where.join(' AND ')} ORDER BY ${nulls}${sort} ${dir}, i.description ASC LIMIT 60 OFFSET ?`, [...params, offset])
@@ -164,6 +165,16 @@ export function registerInventory(app: FastifyInstance): void {
     const user = await currentUser(request)
     const result = await exec('UPDATE inventory_items SET consumed_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ? AND consumed_at IS NULL', [(request.params as { id: string }).id, user.id])
     if (!result.affectedRows) throw new HttpError(404, 'Inventory item not found')
+    return { ok: true }
+  })
+
+  app.delete('/api/inventory/:id', async (request) => {
+    const user = await currentUser(request)
+    const { id } = request.params as { id: string }
+    const owned = await one<{ receipt_item_id: string | null }>('SELECT receipt_item_id FROM inventory_items WHERE id = ? AND user_id = ?', [id, user.id])
+    if (!owned) throw new HttpError(404, 'Inventory item not found')
+    if (owned.receipt_item_id) await exec('UPDATE receipt_items SET stocked = 0 WHERE id = ?', [owned.receipt_item_id])
+    await exec('DELETE FROM inventory_items WHERE id = ? AND user_id = ?', [id, user.id])
     return { ok: true }
   })
 

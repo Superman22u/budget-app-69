@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, money, today } from '../api'
+import { nextColumnSort } from '../sort'
 import { Banner, useBusy } from '../ui'
 
 type Item = {
@@ -110,7 +111,7 @@ export function InventoryPage() {
   const [expired, setExpired] = useState(0)
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('stock')
-  const [sort, setSort] = useState('expiry')
+  const [sort, setSort] = useState('')
   const [dir, setDir] = useState<'asc' | 'desc'>('asc')
   const [offset, setOffset] = useState(0)
   const [editing, setEditing] = useState<string | null>(null)
@@ -118,7 +119,8 @@ export function InventoryPage() {
   const { error, note, setNote, busy, run } = useBusy()
 
   function url(nextOffset: number) {
-    const params = new URLSearchParams({ status, sort, dir, offset: String(nextOffset) })
+    const params = new URLSearchParams({ status, offset: String(nextOffset) })
+    if (sort) { params.set('sort', sort); params.set('dir', dir) }
     if (query.trim()) params.set('q', query.trim())
     return `/api/inventory?${params}`
   }
@@ -137,8 +139,9 @@ export function InventoryPage() {
   useEffect(() => { load(0).catch((caught) => setNote(caught.message)) }, [status, sort, dir])
 
   function toggle(column: string) {
-    if (sort === column) setDir(dir === 'asc' ? 'desc' : 'asc')
-    else { setSort(column); setDir(column === 'purchased' || column === 'weight' || column === 'pricePerKg' ? 'desc' : 'asc') }
+    const next = nextColumnSort({ sort, dir }, column)
+    setSort(next.sort)
+    setDir(next.dir)
   }
 
   function set<K extends keyof Draft>(key: K, value: Draft[K]) {
@@ -224,10 +227,19 @@ export function InventoryPage() {
                 <td>{item.pricePerKg == null ? '—' : money(item.pricePerKg)}{item.lineTotal != null ? <div className="muted">{money(item.lineTotal)}</div> : null}</td>
                 <td>{item.expiryDate || '—'} <Expiry date={item.expiryDate} /></td>
                 <td>
-                  <button className="btn small secondary" onClick={() => { setEditing(item.id); setDraft(draftFrom(item)) }}>Edit</button>
-                  {item.consumedAt
-                    ? <button className="btn small" disabled={busy} onClick={() => run(async () => { await api(`/api/inventory/${item.id}/restore`, { method: 'POST' }); setNote('Put back in stock.'); await load(0) })}>Put back</button>
-                    : <button className="btn small" disabled={busy} onClick={() => run(async () => { await api(`/api/inventory/${item.id}/consume`, { method: 'POST' }); setNote('Marked as used up.'); await load(0) })}>Used up</button>}
+                  <div className="row">
+                    <button className="btn small secondary" type="button" onClick={() => { setEditing(item.id); setDraft(draftFrom(item)) }}>Edit</button>
+                    {item.consumedAt
+                      ? <button className="btn small" type="button" disabled={busy} onClick={() => run(async () => { await api(`/api/inventory/${item.id}/restore`, { method: 'POST' }); setNote('Put back in stock.'); await load(0) })}>Put back</button>
+                      : <button className="btn small" type="button" disabled={busy} onClick={() => run(async () => { await api(`/api/inventory/${item.id}/consume`, { method: 'POST' }); setNote('Marked as used up.'); await load(0) })}>Used up</button>}
+                    <button className="btn small danger" type="button" disabled={busy} onClick={() => run(async () => {
+                      if (!confirm('Delete this inventory item? The receipt line stays.')) return
+                      await api(`/api/inventory/${item.id}`, { method: 'DELETE' })
+                      if (editing === item.id) setEditing(null)
+                      setNote('Deleted.')
+                      await load(0)
+                    })}>Delete</button>
+                  </div>
                 </td>
               </tr>
             ))}

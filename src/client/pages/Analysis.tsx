@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, money, today } from '../api'
-import { sortBy } from '../sort'
+import { applySort } from '../sort'
 import { Banner, SortLink, useColumnSort } from '../ui'
 
 type Analysis = {
@@ -53,11 +53,11 @@ export function AnalysisPage() {
             <SortLink label="Received" column="received" first="desc" {...categorySort} />
           </div>
         </div>
-        {sortBy(data?.categories || [], (row) => {
+        {applySort(data?.categories || [], categorySort.sort, categorySort.dir, (row) => {
           if (categorySort.sort === 'category') return row.category
           if (categorySort.sort === 'received') return Number(row.received)
           return Number(row.spent)
-        }, categorySort.dir).map((row) => (
+        }).map((row) => (
           <div className="bar-row" key={row.category}>
             <span>{row.category}</span>
             <div className="bar"><span style={{ width: `${(Number(row.spent) / max) * 100}%` }} /></div>
@@ -76,11 +76,11 @@ export function AnalysisPage() {
               <SortLink label="Received" column="received" first="desc" {...monthSort} />
             </div>
           </div>
-          {sortBy(data?.months || [], (row) => {
+          {applySort(data?.months || [], monthSort.sort, monthSort.dir, (row) => {
             if (monthSort.sort === 'spent') return Number(row.spent)
             if (monthSort.sort === 'received') return Number(row.received)
             return row.month
-          }, monthSort.dir).map((row) => (
+          }).map((row) => (
             <div className="spread" key={row.month}><span>{row.month}</span><span className="debit">{money(Number(row.spent))}</span><span className="credit">{money(Number(row.received))}</span></div>
           ))}
         </section>
@@ -92,7 +92,7 @@ export function AnalysisPage() {
               <SortLink label="Spent" column="spent" first="desc" {...merchantSort} />
             </div>
           </div>
-          {sortBy(data?.merchants || [], (row) => merchantSort.sort === 'name' ? row.name : Number(row.spent), merchantSort.dir).map((row) => <div className="spread" key={row.name}><span>{row.name}</span><strong>{money(Number(row.spent))}</strong></div>)}
+          {applySort(data?.merchants || [], merchantSort.sort, merchantSort.dir, (row) => merchantSort.sort === 'name' ? row.name : Number(row.spent)).map((row) => <div className="spread" key={row.name}><span>{row.name}</span><strong>{money(Number(row.spent))}</strong></div>)}
         </section>
       </div>
       <section className="card stack">
@@ -104,11 +104,11 @@ export function AnalysisPage() {
             <SortLink label="Received" column="received" first="desc" {...providerSort} />
           </div>
         </div>
-        {sortBy(data?.providers || [], (row) => {
+        {applySort(data?.providers || [], providerSort.sort, providerSort.dir, (row) => {
           if (providerSort.sort === 'provider') return row.provider
           if (providerSort.sort === 'received') return Number(row.received)
           return Number(row.spent)
-        }, providerSort.dir).map((row) => <div className="spread" key={`${row.provider}-${row.sourceKind}`}><span>{row.provider} · {row.sourceKind}</span><span>{money(Number(row.spent))} out · {money(Number(row.received))} in</span></div>)}
+        }).map((row) => <div className="spread" key={`${row.provider}-${row.sourceKind}`}><span>{row.provider} · {row.sourceKind}</span><span>{money(Number(row.spent))} out · {money(Number(row.received))} in</span></div>)}
       </section>
     </div>
   )

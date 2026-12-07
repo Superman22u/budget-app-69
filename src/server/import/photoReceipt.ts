@@ -46,12 +46,15 @@ function descriptionOf(line: string, amounts: number[]): string {
 }
 
 function findWhen(text: string): string | null {
-  const date = text.match(/(\d{2})\.(\d{2})\.(20\d{2})/)
+  const repaired = text
+    .replace(/(\d{2}),0\d(\d)\s*,\s*(20\d{2})/g, '$1.0$2.$3')
+    .replace(/(\d{2})[.,](\d{2})[.,](20\d{2})/g, '$1.$2.$3')
+  const date = repaired.match(/(\d{2})\.(\d{2})\.(20\d{2})/)
   if (!date) return null
   const day = Number(date[1])
   const month = Number(date[2])
   if (day < 1 || day > 31 || month < 1 || month > 12) return null
-  const after = text.slice(text.indexOf(date[0]))
+  const after = repaired.slice(repaired.indexOf(date[0]))
   const time = after.match(/(\d{2}):(\d{2})(?::(\d{2}))?/)
   const clock = time && Number(time[1]) < 24 && Number(time[2]) < 60 ? `${time[1]}:${time[2]}:${time[3] || '00'}` : '00:00:00'
   return `${date[3]}-${date[2]}-${date[1]} ${clock}`
@@ -96,6 +99,11 @@ function findStore(lines: string[], chain: string | null): string | null {
     if (shop) return shop.replace(/land[!|]/i, 'Landi').replace(/\s+/g, ' ').trim().slice(0, 200)
     return 'Landi'
   }
+  if (chain === 'Ochsner Sport') {
+    if (lines.some((line) => /rapperswil/i.test(line))) return 'Ochsner Sport Rapperswil'
+    if (lines.some((line) => /sonnenhof/i.test(line))) return 'Ochsner Sport Sonnenhof'
+    return 'Ochsner Sport'
+  }
   if (chain === 'Denner') {
     const street = lines.findIndex((line) => /strasse|str\./i.test(line))
     const place = street > 0 ? lines[street - 1] : null
@@ -103,6 +111,190 @@ function findStore(lines: string[], chain: string | null): string | null {
     return 'Denner'
   }
   return chain
+}
+
+function ochsnerItems(lines: string[]): ParsedItem[] {
+  const items: ParsedItem[] = []
+  let current: { description: string; quantity: number; listPrice: number | null; paid: number | null; coupon: number | null } | null = null
+  let pendingPaid: number | null = null
+  let pendingQty = 1
+  let armed = false
+  const close = () => {
+    if (!current) return
+    let lineTotal = current.paid
+    if (current.listPrice != null && current.coupon != null) {
+      const afterCoupon = round2(current.listPrice - current.coupon)
+      if (lineTotal == null || Math.abs(lineTotal - afterCoupon) > 0.5) lineTotal = afterCoupon
+    }
+    if (lineTotal != null) {
+      items.push({
+        description: current.description,
+        quantity: current.quantity,
+        weight: null,
+        unitPrice: current.listPrice ?? lineTotal,
+        lineTotal,
+      })
+    }
+    current = null
+  }
+  for (const raw of lines) {
+    const line = normalizeLine(raw)
+    if (!line) continue
+    if (/^summe\b|^total\s+chf\b/i.test(line)) {
+      if (current) break
+      continue
+    }
+    if (/coupon|oupon|oupen/i.test(line)) {
+      const amounts = moneyValues(line)
+      if (current && amounts.length) current.coupon = Math.abs(amounts[amounts.length - 1])
+      armed = false
+      continue
+    }
+    if (/ochsner|\bsport\b|sonnenhof|rapperswil|strasse|str\.|tel\b|www\.|mwst|rückgeld|rueckgeld|amex|mastercard|datum|firma|club|twint|klarna/i.test(line)) {
+      armed = false
+      continue
+    }
+    const brand = line.match(/^([A-Za-zÄÖÜäöü]{3,20})(?:\s+(\d+\.\d{2}))?$/)
+    if (brand && (brand[2] || armed)) {
+      armed = false
+      close()
+      current = {
+        description: brand[1],
+        quantity: pendingQty,
+        listPrice: brand[2] ? Number(brand[2]) : null,
+        paid: pendingPaid,
+        coupon: null,
+      }
+      pendingPaid = null
+      pendingQty = 1
+      continue
+    }
+    const amounts = moneyValues(line)
+    if (amounts.length && /\d{5,}/.test(line)) {
+      const qty = line.match(/^[|:\s]*(\d{1,2})\s+\d/)
+      pendingQty = qty && Number(qty[1]) > 0 ? Number(qty[1]) : 1
+      pendingPaid = amounts[amounts.length - 1]
+      if (current && current.paid == null) current.paid = pendingPaid
+      armed = true
+      continue
+    }
+    if (amounts.length === 1 && current && current.listPrice == null) current.listPrice = amounts[0]
+    armed = false
+  }
+  close()
+  return items
+}
+
+function landiItems(lines: string[]): ParsedItem[] {
+  const items: ParsedItem[] = []
+  let pending: ParsedItem | null = null
+  let started = false
+  const push = () => {
+    if (!pending?.description) {
+      pending = null
+      return
+    }
+    items.push(pending)
+    pending = null
+  }
+  for (const raw of lines) {
+    const line = normalizeLine(raw)
+    if (!line) continue
+    if (/artikel/i.test(line) && /betrag/i.test(line)) {
+      started = true
+      continue
+    }
+    if (!started && /^\d{5,8}\s+[A-Za-zÄÖÜäöü]/.test(line) && moneyValues(line).length) started = true
+    if (!started) continue
+    if (/^tot[aeo]!?\w*\s+chf\b/i.test(line) || /^erhalten\b/i.test(line) || /^mastercard\b/i.test(line) || /^buchung\b/i.test(line)) break
+    const quantity = line.match(/(\d+)\s*[xX×]\s*(\d+\.\d{2})/)
+    if (quantity && pending && pending.lineTotal == null) {
+      const count = Number(quantity[1])
+      const unit = Number(quantity[2])
+      const amounts = moneyValues(line)
+      const lineTotal = amounts.length > 1 ? amounts[amounts.length - 1] : null
+      pending.quantity = count
+      pending.unitPrice = unit
+      pending.lineTotal = lineTotal
+      if (count > 1 && lineTotal != null && Math.abs(count * unit - lineTotal) > 0.05) pending.unitPrice = round2(lineTotal / count)
+      push()
+      continue
+    }
+    const product = line.match(/^\d{5,8}\s+(.+)/)
+    if (!product) continue
+    const amounts = moneyValues(product[1])
+    const description = descriptionOf(product[1], amounts).replace(/[\s|#*)\]€]+$/g, '').trim()
+    if (description.length < 3 || !/[A-Za-zÄÖÜäöü]/.test(description)) continue
+    push()
+    const lineTotal = amounts.length ? amounts[amounts.length - 1] : null
+    pending = {
+      description,
+      quantity: 1,
+      weight: null,
+      unitPrice: lineTotal,
+      lineTotal,
+    }
+  }
+  push()
+  return items
+}
+
+function dennerItems(lines: string[]): ParsedItem[] {
+  const items: ParsedItem[] = []
+  let pending: ParsedItem | null = null
+  const push = () => {
+    if (!pending?.description) {
+      pending = null
+      return
+    }
+    items.push(pending)
+    pending = null
+  }
+  for (const raw of lines) {
+    const line = normalizeLine(raw)
+    if (!line) continue
+    if (/^total\s+chf\b/i.test(line)) break
+    const weight = line.match(/(\d+\.\d{3})\s*k\w*\s*[xX×]\s*(\d+\.\d{2})/i)
+    if (weight && pending && pending.lineTotal == null) {
+      pending.weight = Number(weight[1])
+      pending.unitPrice = Number(weight[2])
+      continue
+    }
+    const quantity = line.match(/(\d+)\s*[xX×]\s*(\d+\.\d{2})/)
+    if (quantity && pending && pending.lineTotal == null) {
+      const count = Number(quantity[1])
+      const unit = Number(quantity[2])
+      const amounts = moneyValues(line)
+      const lineTotal = amounts.length > 1 ? amounts[amounts.length - 1] : null
+      pending.quantity = count
+      pending.unitPrice = unit
+      pending.lineTotal = lineTotal
+      if (count > 1 && lineTotal != null && Math.abs(count * unit - lineTotal) > 0.05) pending.unitPrice = round2(lineTotal / count)
+      continue
+    }
+    if (/^statt\b/i.test(line) && pending && pending.lineTotal == null) {
+      const amounts = moneyValues(line)
+      if (amounts.length) pending.lineTotal = amounts[amounts.length - 1]
+      continue
+    }
+    if (skipLine(line)) continue
+    const product = line.match(/^[;:.|]*\s*[ABC]\s+(.+)/i)
+    if (!product) continue
+    const amounts = moneyValues(product[1])
+    const description = descriptionOf(product[1], amounts).replace(/[\s|#*)\]]+$/g, '').trim()
+    if (description.length < 3 || !/[A-Za-zÄÖÜäöü]/.test(description)) continue
+    push()
+    const lineTotal = amounts.length ? amounts[amounts.length - 1] : null
+    pending = {
+      description,
+      quantity: 1,
+      weight: null,
+      unitPrice: lineTotal,
+      lineTotal,
+    }
+  }
+  push()
+  return items
 }
 
 function itemsFrom(lines: string[]): ParsedItem[] {
@@ -156,7 +348,7 @@ function itemsFrom(lines: string[]): ParsedItem[] {
   return items
 }
 
-export function parsePhotoReceipt(text: string): ParsedReceipts {
+export function parsePhotoReceipt(text: string, notes: string | null = photoNote): ParsedReceipts {
   const lines = text.split('\n').map((line) => line.trim()).filter(Boolean)
   const chain = findChain(text)
   const card = (text.match(/[Xx*]{2,}[\s-]*(\d{4})/) || [])[1] || null
@@ -168,9 +360,9 @@ export function parsePhotoReceipt(text: string): ParsedReceipts {
     currency: 'CHF',
     paymentMethod: findPayment(text),
     cardHint: card,
-    notes: photoNote,
+    notes,
     rawText: text.slice(0, 20000),
-    items: itemsFrom(lines),
+    items: chain === 'Denner' ? dennerItems(lines) : chain === 'Landi' ? landiItems(lines) : chain === 'Ochsner Sport' ? ochsnerItems(lines) : itemsFrom(lines),
   }
   return { kind: 'receipts', receipts: [receipt] }
 }

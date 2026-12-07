@@ -1,6 +1,6 @@
 import { useEffect, useState, type ChangeEvent } from 'react'
 import { api, money } from '../api'
-import { sortBy } from '../sort'
+import { applySort } from '../sort'
 import { Banner, SortLink, useBusy, useColumnSort } from '../ui'
 
 type Doc = {
@@ -65,12 +65,12 @@ export function HealthcarePage() {
           <SortLink label="Invoice" column="invoice" first="desc" {...docSort} />
         </div>
       )}
-      {sortBy(documents, (doc) => {
+      {applySort(documents, docSort.sort, docSort.dir, (doc) => {
         if (docSort.sort === 'person') return doc.insuredName || ''
         if (docSort.sort === 'provider') return doc.providerName || ''
         if (docSort.sort === 'invoice') return doc.invoiceAmount
         return doc.documentDate ? String(doc.documentDate).slice(0, 10) : ''
-      }, docSort.dir).map((doc) => <Editor key={doc.id} doc={doc} busy={busy} onSave={(body) => run(async () => { await api(`/api/healthcare/${doc.id}`, { method: 'PUT', body: JSON.stringify(body) }); setNote('Saved.'); await load() })} onDelete={() => run(async () => { await api(`/api/healthcare/${doc.id}`, { method: 'DELETE' }); await load() })} />)}
+      }).map((doc) => <Editor key={doc.id} doc={doc} busy={busy} onSave={(body) => run(async () => { await api(`/api/healthcare/${doc.id}`, { method: 'PUT', body: JSON.stringify(body) }); setNote('Saved.'); await load() })} onDelete={() => run(async () => { await api(`/api/healthcare/${doc.id}`, { method: 'DELETE' }); await load() })} />)}
     </div>
   )
 }
@@ -102,7 +102,7 @@ function Editor({ doc, busy, onSave, onDelete }: { doc: Doc; busy: boolean; onSa
       <TransactionPicker value={form.transactionId} onChange={(transactionId) => set('transactionId', transactionId)} linked={doc.transactionDescription ? `${String(doc.bookingDate).slice(0, 10)} · ${doc.transactionDescription} · ${money(doc.transactionChf)}` : ''} />
       <div className="row">
         <button className="btn" disabled={busy} type="submit">Save</button>
-        {doc.fileName && <a className="btn secondary" href={`/api/healthcare/${doc.id}/file`}>Open PDF</a>}
+        {doc.fileName && <a className="btn secondary" href={`/api/healthcare/${doc.id}/file`} target="_blank" rel="noopener noreferrer">Open PDF</a>}
         <button className="btn danger" type="button" onClick={onDelete}>Delete</button>
       </div>
     </form>

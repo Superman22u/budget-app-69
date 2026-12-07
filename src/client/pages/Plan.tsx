@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, money } from '../api'
-import { sortBy } from '../sort'
+import { applySort } from '../sort'
 import { Banner, SortHeader, SortLink, useBusy, useColumnSort } from '../ui'
 
 type LinkRow = { id: string; bookingDate: string; description: string; amount: number; currency: string; chfAmount: number | null; provider: string }
@@ -50,13 +50,13 @@ export function PlanPage() {
     return () => clearTimeout(handle)
   }, [search, matching])
 
-  const lines = sortBy(data?.lines || [], (line) => {
+  const lines = applySort(data?.lines || [], lineSort.sort, lineSort.dir, (line) => {
     if (lineSort.sort === 'description') return line.description
     if (lineSort.sort === 'budget') return Number(line.chfAmount)
     if (lineSort.sort === 'actual') return line.actualChf == null ? null : Number(line.actualChf)
     if (lineSort.sort === 'balance') return Number(line.runningActual)
     return line.dueDate
-  }, lineSort.dir)
+  })
 
   if (!data) return <p className="muted">Loading the budget list…</p>
   return (
@@ -129,11 +129,11 @@ export function PlanPage() {
             <SortLink label="Amount" column="amount" first="desc" {...matchSort} />
           </div>
           <div>
-            {sortBy(found, (row) => {
+            {applySort(found, matchSort.sort, matchSort.dir, (row) => {
               if (matchSort.sort === 'description') return row.description
               if (matchSort.sort === 'amount') return row.chfAmount ?? row.amount
               return row.bookingDate
-            }, matchSort.dir).map((row) => (
+            }).map((row) => (
               <label className="check" key={row.id}>
                 <input type="checkbox" checked={picked.includes(row.id)} onChange={(event) => setPicked(event.target.checked ? [...picked, row.id] : picked.filter((item) => item !== row.id))} />
                 <span>{row.bookingDate} · {row.provider}<br />{row.description}<br /><strong>{row.currency === 'CHF' ? money(row.amount) : `${money(row.amount, row.currency)} · ${money(row.chfAmount)}`}</strong></span>

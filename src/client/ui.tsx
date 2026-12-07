@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useOutletContext } from 'react-router-dom'
 import type { User } from './api'
-import type { SortDir } from './sort'
+import { nextColumnSort, type SortDir } from './sort'
 
 export function useUser(): User {
   return useOutletContext<User>()
@@ -27,12 +27,13 @@ export function useBusy() {
   return { error, note, setNote, busy, run }
 }
 
-export function useColumnSort(initial: string, initialDir: SortDir = 'asc') {
-  const [sort, setSort] = useState(initial)
-  const [dir, setDir] = useState<SortDir>(initialDir)
-  function onSort(column: string, first: SortDir = 'asc') {
-    if (sort === column) setDir(dir === 'asc' ? 'desc' : 'asc')
-    else { setSort(column); setDir(first) }
+export function useColumnSort(_initial?: string, _initialDir?: SortDir) {
+  const [sort, setSort] = useState('')
+  const [dir, setDir] = useState<SortDir>('asc')
+  function onSort(column: string, _first?: SortDir) {
+    const next = nextColumnSort({ sort, dir }, column)
+    setSort(next.sort)
+    setDir(next.dir)
   }
   return { sort, dir, onSort }
 }

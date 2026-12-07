@@ -1,4 +1,4 @@
-export type Frequency = 'once' | 'weekly' | 'biweekly' | 'monthly' | 'quarterly' | 'semiannual' | 'yearly'
+export type Frequency = 'once' | 'weekly' | 'biweekly' | 'monthly' | 'bimonthly' | 'quarterly' | 'semiannual' | 'yearly'
 export type Direction = 'expense' | 'income'
 export type WeekendShift = 'keep' | 'before' | 'after'
 
@@ -36,7 +36,7 @@ export type PlanLineDraft = {
   category: string | null
 }
 
-const FREQUENCIES = new Set<Frequency>(['once', 'weekly', 'biweekly', 'monthly', 'quarterly', 'semiannual', 'yearly'])
+const FREQUENCIES = new Set<Frequency>(['once', 'weekly', 'biweekly', 'monthly', 'bimonthly', 'quarterly', 'semiannual', 'yearly'])
 
 export function isFrequency(value: string): value is Frequency {
   return FREQUENCIES.has(value as Frequency)
@@ -67,6 +67,7 @@ export function addFrequency(date: string, frequency: Frequency): string {
   if (frequency === 'weekly') next.setUTCDate(day + 7)
   else if (frequency === 'biweekly') next.setUTCDate(day + 14)
   else if (frequency === 'monthly') moveMonth(next, day, 1)
+  else if (frequency === 'bimonthly') moveMonth(next, day, 2)
   else if (frequency === 'quarterly') moveMonth(next, day, 3)
   else if (frequency === 'semiannual') moveMonth(next, day, 6)
   else if (frequency === 'yearly') moveMonth(next, day, 12)
@@ -138,6 +139,7 @@ export function frequencyLabel(entry: Pick<BudgetEntry, 'frequency' | 'occurrenc
     weekly: 'Weekly',
     biweekly: 'Every 2 weeks',
     monthly: 'Monthly',
+    bimonthly: 'Every 2 months',
     quarterly: 'Quarterly',
     semiannual: 'Every 6 months',
     yearly: 'Yearly',

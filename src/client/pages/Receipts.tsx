@@ -1,7 +1,7 @@
-import { useEffect, useState, type ChangeEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, money } from '../api'
-import { sortBy } from '../sort'
+import { applySort, nextColumnSort, sortBy } from '../sort'
 import { Banner, SortHeader, SortLink, useBusy, useColumnSort } from '../ui'
 import { TransactionPicker } from './Healthcare'
 
@@ -30,13 +30,13 @@ export function ReceiptsPage() {
     })
   }
 
-  const shown = sortBy(receipts, (receipt) => {
+  const shown = applySort(receipts, receiptSort.sort, receiptSort.dir, (receipt) => {
     if (receiptSort.sort === 'store') return receipt.storeName || receipt.storeChain || ''
     if (receiptSort.sort === 'items') return Number(receipt.itemCount)
     if (receiptSort.sort === 'total') return receipt.totalAmount == null ? null : Number(receipt.totalAmount)
     if (receiptSort.sort === 'payment') return receipt.paymentMethod || ''
     return receipt.purchasedAt ? String(receipt.purchasedAt) : ''
-  }, receiptSort.dir)
+  })
 
   return (
     <div className="page">
@@ -48,7 +48,7 @@ export function ReceiptsPage() {
         </div>
       </div>
       <Banner error={error} note={note} />
-      <p className="muted">Migros PDFs are split into separate receipts. A JPG or PNG photo of a paper receipt is read the same way: store, date, total, and the lines. Check the lines after a photo, because a crease or a faint print can miss a price. Each item is also added to <Link to="/inventory">Inventory</Link>, where you can set the expiry, the price per kilo, and mark it used up.</p>
+      <p className="muted">Migros PDFs are split into separate receipts. A Denner, Landi, or Ochsner Sport receipt can be a PDF or a JPG, PNG, or WEBP photo: the store, date, total, and lines are read from it. Other paper receipts can be imported as a photo too. Check the lines after a photo, because a crease or a faint print can miss a price. Each item is also added to <Link to="/inventory">Inventory</Link>, where you can set the expiry, the price per kilo, and mark it used up.</p>
       <input placeholder="Search store or item" value={query} onChange={(event) => { setQuery(event.target.value); load(event.target.value) }} />
       <div className="card table-wrap">
         <table>
@@ -96,14 +96,31 @@ export function ReceiptDetailPage() {
   const { error, note, setNote, busy, run } = useBusy()
   const itemSort = useColumnSort('', 'asc')
   const suggestionSort = useColumnSort('date', 'desc')
-  function onSortItems(column: string, first: 'asc' | 'desc') {
-    const nextDir = itemSort.sort === column ? (itemSort.dir === 'asc' ? 'desc' : 'asc') : first
-    itemSort.onSort(column, first)
-    setItems((current) => sortBy(current, (item) => {
-      if (column === 'total') return item.lineTotal
-      if (column === 'expiry') return item.expiryDate || ''
-      return item.description
-    }, nextDir))
+  const loadedItemIds = useRef<string[]>([])
+  function onSortItems(column: string) {
+    const next = nextColumnSort(itemSort, column)
+    itemSort.onSort(column)
+    setItems((current) => {
+      if (!next.sort) {
+        const order = new Map(loadedItemIds.current.map((id, index) => [id, index]))
+        return [...current].sort((left, right) => {
+          const leftIndex = left.id ? order.get(left.id) : undefined
+          const rightIndex = right.id ? order.get(right.id) : undefined
+          if (leftIndex == null && rightIndex == null) return 0
+          if (leftIndex == null) return 1
+          if (rightIndex == null) return -1
+          return leftIndex - rightIndex
+        })
+      }
+      return sortBy(current, (item) => {
+        if (next.sort === 'quantity') return item.quantity
+        if (next.sort === 'weight') return item.weight
+        if (next.sort === 'price') return item.unitPrice
+        if (next.sort === 'total') return item.lineTotal
+        if (next.sort === 'expiry') return item.expiryDate || ''
+        return item.description
+      }, next.dir)
+    })
   }
 
   useEffect(() => {
@@ -121,7 +138,9 @@ export function ReceiptDetailPage() {
         ? `${String(receipt.bookingDate).slice(0, 10)} · ${receipt.transactionProvider || ''} · ${receipt.transactionDescription}`
         : ''
       setLinkedLabel(linkedText)
-      setItems(data.items.map((item) => ({ ...item, expiryDate: item.expiryDate ? String(item.expiryDate).slice(0, 10) : null })))
+      const loaded = data.items.map((item) => ({ ...item, expiryDate: item.expiryDate ? String(item.expiryDate).slice(0, 10) : null }))
+      loadedItemIds.current = loaded.map((item) => item.id || '')
+      setItems(loaded)
       setSuggestions(data.suggestions)
     }).catch((caught) => setNote(caught.message))
   }, [id])
@@ -151,24 +170,34 @@ export function ReceiptDetailPage() {
           <label className="field">Payment<input value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)} /></label>
           <label className="field">Card ending<input value={cardHint} onChange={(event) => setCardHint(event.target.value)} /></label>
         </div>
-        <div className="spread">
-          <h2>Items</h2>
-          <div className="sort-row">
-            <SortLink label="Description" column="description" {...itemSort} onSort={onSortItems} />
-            <SortLink label="Line total" column="total" first="desc" {...itemSort} onSort={onSortItems} />
-            <SortLink label="Expiry" column="expiry" first="asc" {...itemSort} onSort={onSortItems} />
-          </div>
+        <h2>Items</h2>
+        <div className="table-wrap">
+          <table className="item-table">
+            <thead>
+              <tr>
+                <SortHeader label="Description" column="description" className="wrap" {...itemSort} onSort={onSortItems} />
+                <SortHeader label="Quantity" column="quantity" {...itemSort} onSort={onSortItems} />
+                <SortHeader label="Weight, kg" column="weight" {...itemSort} onSort={onSortItems} />
+                <SortHeader label="Price" column="price" {...itemSort} onSort={onSortItems} />
+                <SortHeader label="Line total" column="total" {...itemSort} onSort={onSortItems} />
+                <SortHeader label="Expiry" column="expiry" {...itemSort} onSort={onSortItems} />
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((item, index) => (
+                <tr key={item.id || `new-${index}`}>
+                  <td className="wrap"><input aria-label="Description" value={item.description} onChange={(event) => update(index, { description: event.target.value })} /></td>
+                  <td className="qty"><input aria-label="Quantity" type="number" step="0.001" value={item.quantity ?? ''} onChange={(event) => update(index, { quantity: event.target.value === '' ? null : Number(event.target.value) })} /></td>
+                  <td className="qty"><input aria-label="Weight, kg" type="number" step="0.001" value={item.weight ?? ''} onChange={(event) => update(index, { weight: event.target.value === '' ? null : Number(event.target.value) })} /></td>
+                  <td className="money"><input aria-label="Price" type="number" step="0.01" value={item.unitPrice ?? ''} onChange={(event) => update(index, { unitPrice: event.target.value === '' ? null : Number(event.target.value) })} /></td>
+                  <td className="money"><input aria-label="Line total" type="number" step="0.01" value={item.lineTotal ?? ''} onChange={(event) => update(index, { lineTotal: event.target.value === '' ? null : Number(event.target.value) })} /></td>
+                  <td className="when"><input aria-label="Expiry" type="date" value={item.expiryDate || ''} onChange={(event) => update(index, { expiryDate: event.target.value || null })} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!items.length && <p className="empty muted">No items on this receipt.</p>}
         </div>
-        {items.map((item, index) => (
-          <div className="grid-3" key={index}>
-            <label className="field">Description<input value={item.description} onChange={(event) => update(index, { description: event.target.value })} /></label>
-            <label className="field">Quantity<input type="number" step="0.001" value={item.quantity ?? ''} onChange={(event) => update(index, { quantity: event.target.value === '' ? null : Number(event.target.value) })} /></label>
-            <label className="field">Weight, kg<input type="number" step="0.001" value={item.weight ?? ''} onChange={(event) => update(index, { weight: event.target.value === '' ? null : Number(event.target.value) })} /></label>
-            <label className="field">Price<input type="number" step="0.01" value={item.unitPrice ?? ''} onChange={(event) => update(index, { unitPrice: event.target.value === '' ? null : Number(event.target.value) })} /></label>
-            <label className="field">Line total<input type="number" step="0.01" value={item.lineTotal ?? ''} onChange={(event) => update(index, { lineTotal: event.target.value === '' ? null : Number(event.target.value) })} /></label>
-            <label className="field">Expiry<input type="date" value={item.expiryDate || ''} onChange={(event) => update(index, { expiryDate: event.target.value || null })} /></label>
-          </div>
-        ))}
         <button className="btn secondary" type="button" onClick={() => setItems([...items, { description: '', quantity: 1, weight: null, unitPrice: null, lineTotal: null, expiryDate: null }])}>Add item</button>
         {!!suggestions.length && (
           <div className="stack">
@@ -180,11 +209,11 @@ export function ReceiptDetailPage() {
                 <SortLink label="Amount" column="amount" first="desc" {...suggestionSort} />
               </div>
             </div>
-            {sortBy(suggestions, (row) => {
+            {applySort(suggestions, suggestionSort.sort, suggestionSort.dir, (row) => {
               if (suggestionSort.sort === 'description') return row.description
               if (suggestionSort.sort === 'amount') return row.chfAmount ?? row.amount
               return String(row.bookingDate)
-            }, suggestionSort.dir).map((row) => (
+            }).map((row) => (
               <button className="btn secondary" type="button" key={row.id} onClick={() => setTransactionId(row.id)}>
                 {String(row.bookingDate).slice(0, 10)} · {row.provider} · {row.description} · {money(row.chfAmount ?? row.amount)}
               </button>
@@ -194,7 +223,7 @@ export function ReceiptDetailPage() {
         <TransactionPicker value={transactionId} onChange={setTransactionId} linked={linkedLabel} />
         <div className="row">
           <button className="btn" disabled={busy} type="submit">Save receipt</button>
-          {fileName && <a className="btn secondary" href={`/api/receipts/${id}/file`}>{/\.pdf$/i.test(fileName) ? 'Open PDF' : 'Open photo'}</a>}
+          {fileName && <a className="btn secondary" href={`/api/receipts/${id}/file`} target="_blank" rel="noopener noreferrer">{/\.pdf$/i.test(fileName) ? 'Open PDF' : 'Open photo'}</a>}
           <button className="btn danger" type="button" onClick={() => run(async () => { await api(`/api/receipts/${id}`, { method: 'DELETE' }); navigate('/receipts') })}>Delete</button>
         </div>
       </form>

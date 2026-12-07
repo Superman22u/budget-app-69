@@ -16,6 +16,8 @@ async function file(relative: string) {
 
 async function main(): Promise<void> {
   assert(addFrequency('2026-01-31', 'monthly') === '2026-02-28', 'month end clamp')
+  assert(addFrequency('2026-01-31', 'bimonthly') === '2026-03-31', 'two months keeps the day')
+  assert(addFrequency('2026-12-31', 'bimonthly') === '2027-02-28', 'two months clamps February')
   assert(addFrequency('2026-01-31', 'semiannual') === '2026-07-31', 'half year keeps the day')
   assert(addFrequency('2026-08-31', 'semiannual') === '2027-02-28', 'half year clamps February')
   assert(fullYears('2026-03-01', '2027-02-28') === 0, 'year not reached')
@@ -123,8 +125,9 @@ async function main(): Promise<void> {
     assert(receipt.storeChain === 'Denner', 'denner chain')
     assert(receipt.purchasedAt?.startsWith('2026-11-19'), `denner date ${receipt.purchasedAt}`)
     assert(receipt.items.some((item) => item.quantity === 4 && item.lineTotal === 19.2), 'denner chips')
-    assert(receipt.items.some((item) => item.weight != null && item.weight > 0.9 && item.weight < 1.1), 'denner broccoli weight')
-    assert(receipt.items.length >= 8, `denner items ${receipt.items.length}`)
+    assert(receipt.items.some((item) => /broccoli/i.test(item.description) && item.weight != null && item.weight > 0.9 && item.weight < 1.1 && item.lineTotal === 2.49), 'denner broccoli')
+    assert(!receipt.items.some((item) => /hinwil|strasse|bezeichnung/i.test(item.description)), 'denner skips the address')
+    assert(receipt.items.length >= 8 && receipt.items.length <= 12, `denner items ${receipt.items.length}`)
   }
 
   const landi = await parseUpload('landi.jpg', await readFile(path.join(root, 'receipts/shopping/Landi/PXL_20261119_070228167.jpg')), 'receipt')
@@ -133,8 +136,14 @@ async function main(): Promise<void> {
     const receipt = landi.receipts[0]
     assert(receipt.totalAmount === 37.45, `landi total ${receipt.totalAmount}`)
     assert(receipt.storeChain === 'Landi', 'landi chain')
+    assert(/dürnten/i.test(receipt.storeName || ''), `landi store ${receipt.storeName}`)
+    assert(receipt.purchasedAt?.startsWith('2026-09-29'), `landi date ${receipt.purchasedAt}`)
+    assert(receipt.paymentMethod === 'Mastercard', 'landi card')
     assert(receipt.items.some((item) => /fensterreiniger/i.test(item.description) && item.lineTotal === 8.7), 'landi cleaner')
-    assert(receipt.items.some((item) => item.quantity === 2 && item.lineTotal === 5.9), 'landi bags')
+    assert(receipt.items.some((item) => /grünabfall/i.test(item.description) && item.quantity === 2 && item.lineTotal === 5.9), 'landi bags')
+    assert(receipt.items.some((item) => /zahnbürste|zahnburste/i.test(item.description)), 'landi brush')
+    assert(!receipt.items.some((item) => /genossenschaft|kreuzstrasse|dürnten/i.test(item.description)), 'landi skips the address')
+    assert(receipt.items.length >= 4 && receipt.items.length <= 6, `landi items ${receipt.items.length}`)
   }
 
   const ochsner = await parseUpload('ochsner.jpg', await readFile(path.join(root, 'receipts/shopping/OchsnerSport/PXL_20261119_070329047.jpg')), 'receipt')
@@ -143,7 +152,11 @@ async function main(): Promise<void> {
     const receipt = ochsner.receipts[0]
     assert(receipt.totalAmount === 463.2, `ochsner total ${receipt.totalAmount}`)
     assert(receipt.storeChain === 'Ochsner Sport', 'ochsner chain')
+    assert(/rapperswil|sonnenhof/i.test(receipt.storeName || ''), `ochsner store ${receipt.storeName}`)
     assert(receipt.purchasedAt?.startsWith('2025-11-07'), `ochsner date ${receipt.purchasedAt}`)
+    assert(receipt.paymentMethod === 'Amex', 'ochsner card')
+    assert(receipt.items.length === 1, `ochsner items ${receipt.items.length} ${receipt.items.map((item) => item.description).join(', ')}`)
+    assert(/atom/i.test(receipt.items[0].description) && receipt.items[0].lineTotal === 463.2 && receipt.items[0].unitPrice === 579, `ochsner atomic ${JSON.stringify(receipt.items[0])}`)
   }
 
   const migros = await file('receipts/shopping/Migros/20260101_20261231.pdf')

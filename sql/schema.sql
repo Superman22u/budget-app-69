@@ -75,10 +75,53 @@ CREATE TABLE IF NOT EXISTS budget_entries (
   inflation_percent DECIMAL(8,3) NOT NULL DEFAULT 0,
   weekend_shift VARCHAR(10) NOT NULL DEFAULT 'keep',
   notes TEXT NULL,
+  set_entry_id CHAR(36) NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   KEY idx_budget_user (user_id, first_pay_date),
+  KEY idx_budget_set_entry (set_entry_id),
   CONSTRAINT fk_budget_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS budget_sets (
+  id CHAR(36) PRIMARY KEY,
+  user_id CHAR(36) NOT NULL,
+  name VARCHAR(200) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_budget_set_name (user_id, name),
+  KEY idx_budget_set_user (user_id, created_at),
+  CONSTRAINT fk_budget_set_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS budget_set_entries (
+  id CHAR(36) PRIMARY KEY,
+  set_id CHAR(36) NOT NULL,
+  first_pay_date DATE NOT NULL,
+  frequency VARCHAR(20) NOT NULL,
+  occurrence_count INT NULL,
+  until_date DATE NULL,
+  description VARCHAR(500) NOT NULL,
+  contact_name VARCHAR(255) NULL,
+  direction VARCHAR(10) NOT NULL DEFAULT 'expense',
+  amount DECIMAL(14,2) NOT NULL,
+  currency CHAR(3) NOT NULL DEFAULT 'CHF',
+  exchange_rate DECIMAL(18,8) NULL,
+  chf_amount DECIMAL(14,2) NOT NULL,
+  family_member VARCHAR(120) NULL,
+  category VARCHAR(80) NULL,
+  inflation_percent DECIMAL(8,3) NOT NULL DEFAULT 0,
+  weekend_shift VARCHAR(10) NOT NULL DEFAULT 'keep',
+  notes TEXT NULL,
+  sort_order INT NOT NULL DEFAULT 0,
+  KEY idx_set_entry (set_id, sort_order),
+  CONSTRAINT fk_set_entry_set FOREIGN KEY (set_id) REFERENCES budget_sets(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS budget_active_sets (
+  user_id CHAR(36) PRIMARY KEY,
+  set_id CHAR(36) NOT NULL,
+  CONSTRAINT fk_active_set_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT fk_active_set FOREIGN KEY (set_id) REFERENCES budget_sets(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS budget_plans (
@@ -226,6 +269,7 @@ CREATE TABLE IF NOT EXISTS receipt_items (
   unit_price DECIMAL(14,2) NULL,
   line_total DECIMAL(14,2) NULL,
   expiry_date DATE NULL,
+  stocked TINYINT NOT NULL DEFAULT 1,
   sort_order INT NOT NULL DEFAULT 0,
   CONSTRAINT fk_item_receipt FOREIGN KEY (receipt_id) REFERENCES receipts(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

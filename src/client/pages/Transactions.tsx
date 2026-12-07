@@ -1,5 +1,6 @@
 import { useEffect, useState, type ChangeEvent } from 'react'
 import { api, money, rateText } from '../api'
+import { nextColumnSort } from '../sort'
 import { Banner, useBusy } from '../ui'
 
 type Row = {
@@ -40,14 +41,15 @@ export function TransactionsPage() {
   const [category, setCategory] = useState('')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
-  const [sort, setSort] = useState('bookingDate')
-  const [dir, setDir] = useState<'asc' | 'desc'>('desc')
+  const [sort, setSort] = useState('')
+  const [dir, setDir] = useState<'asc' | 'desc'>('asc')
   const [offset, setOffset] = useState(0)
   const [remember, setRemember] = useState(false)
   const { error, note, setNote, busy, run } = useBusy()
 
   function url(nextOffset: number) {
-    const params = new URLSearchParams({ sort, dir, offset: String(nextOffset), limit: '80' })
+    const params = new URLSearchParams({ offset: String(nextOffset), limit: '80' })
+    if (sort) { params.set('sort', sort); params.set('dir', dir) }
     if (source) params.set('source', source)
     if (query) params.set('q', query)
     if (provider) params.set('provider', provider)
@@ -86,8 +88,9 @@ export function TransactionsPage() {
   }
 
   function toggle(column: string) {
-    if (sort === column) setDir(dir === 'asc' ? 'desc' : 'asc')
-    else { setSort(column); setDir(column === 'description' || column === 'provider' || column === 'category' ? 'asc' : 'desc') }
+    const next = nextColumnSort({ sort, dir }, column)
+    setSort(next.sort)
+    setDir(next.dir)
   }
 
   const exportParams = new URLSearchParams()

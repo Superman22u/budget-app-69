@@ -95,6 +95,16 @@ th button, button.sort-link { background: none; border: 0; padding: 0; color: in
 th button:hover, button.sort-link:hover { color: var(--blue); }
 .sort-row { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; }
 td.wrap, th.wrap { white-space: normal; min-width: 180px; }
+tr.entry-changed { background: #fff4d6; }
+tr.entry-added { background: #e5f6ea; }
+tr.entry-removed { background: #fdeceb; }
+.item-table td { vertical-align: middle; }
+.item-table input { min-height: 34px; padding: 6px 8px; }
+.item-table .qty { width: 110px; }
+.item-table .money { width: 120px; }
+.item-table .when { width: 158px; }
+.item-table tbody tr:nth-child(even) { background: #e5f2fb; }
+.item-table tbody tr:hover { background: #d3ebf8; }
 .empty { padding: 28px 8px; text-align: center; }
 
 .bar-row { display: grid; grid-template-columns: minmax(90px, 160px) 1fr auto; gap: 8px; align-items: center; margin: 6px 0; }

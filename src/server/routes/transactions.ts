@@ -135,8 +135,9 @@ export function registerTransactions(app: FastifyInstance): void {
     const user = await currentUser(request)
     const query = request.query as Record<string, string | undefined>
     const { where, params } = filters(user.id, query)
-    const sort = SORTS[query.sort || 'bookingDate'] || 'booking_date'
-    const direction = query.dir === 'asc' ? 'ASC' : 'DESC'
+    const column = query.sort ? SORTS[query.sort] : ''
+    const sort = column || 'booking_date'
+    const direction = column ? (query.dir === 'asc' ? 'ASC' : 'DESC') : 'DESC'
     const limit = Math.min(200, Math.max(1, Number(query.limit) || 80))
     const offset = Math.max(0, Number(query.offset) || 0)
     const totalRow = await one<{ total: number }>(`SELECT COUNT(*) AS total FROM transactions WHERE ${where}`, params)

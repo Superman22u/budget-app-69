@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, money } from '../api'
-import { sortBy } from '../sort'
+import { applySort } from '../sort'
 import { SortLink, useColumnSort, useUser } from '../ui'
 
 type Dashboard = {
@@ -41,11 +41,11 @@ export function HomePage() {
             </div>
           )}
           {!data?.upcoming.length && <p className="muted">No budget payments in the next 45 days. Add entries, then build a list for 360 or 720 days.</p>}
-          {sortBy(data?.upcoming || [], (line) => {
+          {applySort(data?.upcoming || [], upcomingSort.sort, upcomingSort.dir, (line) => {
             if (upcomingSort.sort === 'description') return line.description
             if (upcomingSort.sort === 'amount') return Number(line.chfAmount)
             return line.dueDate
-          }, upcomingSort.dir).map((line) => (
+          }).map((line) => (
             <div className="spread" key={`${line.dueDate}-${line.description}`}>
               <span>{line.dueDate}<br /><span className="muted">{line.description}</span></span>
               <strong className={line.chfAmount < 0 ? 'debit' : 'credit'}>{money(line.chfAmount)}</strong>
@@ -62,11 +62,11 @@ export function HomePage() {
             </div>
           )}
           {!data?.recent.length && <p className="muted">Import a UBS, Revolut, Raiffeisen, Viseca, Swisscard, or Liberty file.</p>}
-          {sortBy(data?.recent || [], (row) => {
+          {applySort(data?.recent || [], recentSort.sort, recentSort.dir, (row) => {
             if (recentSort.sort === 'description') return row.description
             if (recentSort.sort === 'amount') return Number(row.chfAmount ?? row.amount)
             return row.bookingDate
-          }, recentSort.dir).map((row) => (
+          }).map((row) => (
             <div className="spread" key={row.id}>
               <span>{row.bookingDate} · {row.provider}<br /><span className="muted">{row.description}</span></span>
               <strong className={row.amount < 0 ? 'debit' : 'credit'}>{row.currency === 'CHF' ? money(row.amount) : money(row.chfAmount)}</strong>

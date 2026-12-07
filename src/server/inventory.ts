@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { exec } from './db.ts'
+import { exec, one } from './db.ts'
 import { round2 } from './http.ts'
 
 export type StockSource = {
@@ -22,6 +22,8 @@ export function pricePerKg(weight: number | null, lineTotal: number | null): num
 }
 
 export async function stockReceiptItem(userId: string, item: StockSource): Promise<void> {
+  const receiptItem = await one<{ stocked: number }>('SELECT stocked FROM receipt_items WHERE id = ?', [item.id])
+  if (receiptItem && !receiptItem.stocked) return
   const perKg = pricePerKg(item.weight, item.lineTotal)
   await exec(`INSERT IGNORE INTO inventory_items (
       id, user_id, receipt_item_id, description, store_name, store_chain, purchased_at,
@@ -55,5 +57,5 @@ export async function backfillInventory(): Promise<void> {
     FROM receipt_items i
     JOIN receipts r ON r.id = i.receipt_id
     LEFT JOIN inventory_items existing ON existing.receipt_item_id = i.id
-    WHERE existing.id IS NULL`)
+    WHERE existing.id IS NULL AND i.stocked = 1`)
 }

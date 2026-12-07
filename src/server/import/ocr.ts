@@ -90,6 +90,25 @@ function joinSlices(parts: string[]): string {
   return lines.join('\n')
 }
 
+export async function readReceiptSpan(buffer: Buffer, start: number, end: number): Promise<string> {
+  const prepared = await prepareReceiptPhoto(buffer)
+  const meta = await sharp(prepared).metadata()
+  const height = meta.height || 1
+  const top = Math.min(height - 40, Math.max(0, Math.round(height * start)))
+  const clipHeight = Math.max(40, Math.min(height - top, Math.round(height * (end - start))))
+  const clip = await sharp(prepared)
+    .extract({ left: 0, top, width: meta.width || 1, height: clipHeight })
+    .resize({ width: 2400 })
+    .normalize()
+    .threshold(205)
+    .png()
+    .toBuffer()
+  const reader = await engine()
+  await reader.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK, user_defined_dpi: '300' })
+  const page = await reader.recognize(clip)
+  return page.data.text || ''
+}
+
 export async function readReceiptPhoto(buffer: Buffer): Promise<string> {
   const prepared = await prepareReceiptPhoto(buffer)
   const binary = await sharp(prepared).threshold(200).png().toBuffer()

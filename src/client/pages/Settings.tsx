@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, today } from '../api'
-import { sortBy } from '../sort'
+import { applySort } from '../sort'
 import { Banner, SortLink, useBusy, useColumnSort } from '../ui'
 
 type Settings = {
@@ -65,11 +65,11 @@ export function SettingsPage() {
           </div>
         )}
         <div className="stripes">
-          {sortBy(data?.rates || [], (row) => {
+          {applySort(data?.rates || [], rateSort.sort, rateSort.dir, (row) => {
             if (rateSort.sort === 'currency') return row.currency
             if (rateSort.sort === 'rate') return Number(row.rateToChf)
             return String(row.asOf)
-          }, rateSort.dir).map((row) => (
+          }).map((row) => (
             <div className="spread" key={row.id}><span>1 {row.currency} = {row.rateToChf} CHF · {String(row.asOf).slice(0, 10)}</span><button className="btn small danger" onClick={() => run(async () => { await api(`/api/rates/${row.id}`, { method: 'DELETE' }); await load() })}>Delete</button></div>
           ))}
         </div>
@@ -90,7 +90,7 @@ export function SettingsPage() {
           </div>
         )}
         <div className="stripes">
-          {sortBy(data?.categories || [], (row) => categorySort.sort === 'kind' ? row.kind : row.name, categorySort.dir).map((row) => <div className="spread" key={row.id}><span>{row.name} <span className="tag">{row.kind}</span></span><button className="btn small danger" onClick={() => remove('categories', `/api/categories/${row.id}`)}>Delete</button></div>)}
+          {applySort(data?.categories || [], categorySort.sort, categorySort.dir, (row) => categorySort.sort === 'kind' ? row.kind : row.name).map((row) => <div className="spread" key={row.id}><span>{row.name} <span className="tag">{row.kind}</span></span><button className="btn small danger" onClick={() => remove('categories', `/api/categories/${row.id}`)}>Delete</button></div>)}
         </div>
       </section>
       <section className="card stack">
@@ -107,7 +107,7 @@ export function SettingsPage() {
           </div>
         )}
         <div className="stripes">
-          {sortBy(data?.family || [], (row) => row.name, familySort.dir).map((row) => <div className="spread" key={row.id}><span>{row.name}</span><button className="btn small danger" onClick={() => remove('family', `/api/family/${row.id}`)}>Delete</button></div>)}
+          {applySort(data?.family || [], familySort.sort, familySort.dir, (row) => row.name).map((row) => <div className="spread" key={row.id}><span>{row.name}</span><button className="btn small danger" onClick={() => remove('family', `/api/family/${row.id}`)}>Delete</button></div>)}
         </div>
       </section>
       <section className="card stack">
@@ -121,11 +121,11 @@ export function SettingsPage() {
           </div>
         )}
         <div className="stripes">
-          {sortBy(data?.rules || [], (row) => {
+          {applySort(data?.rules || [], ruleSort.sort, ruleSort.dir, (row) => {
             if (ruleSort.sort === 'category') return row.category
             if (ruleSort.sort === 'priority') return Number(row.priority)
             return row.pattern
-          }, ruleSort.dir).map((row) => <div className="spread" key={row.id}><span>{row.pattern} → {row.category}</span><button className="btn small danger" onClick={() => run(async () => { await api(`/api/rules/${row.id}`, { method: 'DELETE' }); await load() })}>Delete</button></div>)}
+          }).map((row) => <div className="spread" key={row.id}><span>{row.pattern} → {row.category}</span><button className="btn small danger" onClick={() => run(async () => { await api(`/api/rules/${row.id}`, { method: 'DELETE' }); await load() })}>Delete</button></div>)}
         </div>
       </section>
     </div>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, money, today } from '../api'
-import { sortBy } from '../sort'
+import { applySort } from '../sort'
 import { Banner, SortHeader, SortLink, useBusy, useColumnSort } from '../ui'
 
 type Entry = {
@@ -23,9 +23,12 @@ type Entry = {
   notes: string | null
   schedule: string
   weekendShift: 'keep' | 'before' | 'after'
+  change: 'edited' | 'added' | 'removed' | null
 }
 
 type Plan = { id: string; title: string; startDate: string; days: number; startAmount: number }
+type BudgetSet = { id: string; name: string; createdAt: string; entryCount: number }
+type ActiveSet = { id: string; name: string } | null
 
 const empty = {
   description: '', contactName: '', familyMember: '', category: '', direction: 'expense', firstPayDate: today(),
@@ -37,6 +40,9 @@ export function BudgetPage() {
   const [categories, setCategories] = useState<string[]>([])
   const [family, setFamily] = useState<string[]>([])
   const [plans, setPlans] = useState<Plan[]>([])
+  const [sets, setSets] = useState<BudgetSet[]>([])
+  const [activeSet, setActiveSet] = useState<ActiveSet>(null)
+  const [setName, setSetName] = useState('')
   const [query, setQuery] = useState('')
   const [form, setForm] = useState({ ...empty })
   const [editing, setEditing] = useState<string | null>(null)
@@ -47,13 +53,16 @@ export function BudgetPage() {
   const { error, note, setNote, busy, run } = useBusy()
   const entrySort = useColumnSort('firstPayDate', 'asc')
   const listSort = useColumnSort('startDate', 'desc')
+  const setSort = useColumnSort('createdAt', 'desc')
 
   function load(search = query) {
-    return api<{ entries: Entry[]; categories: string[]; family: string[]; plans: Plan[] }>(`/api/budget?q=${encodeURIComponent(search)}`).then((data) => {
+    return api<{ entries: Entry[]; categories: string[]; family: string[]; plans: Plan[]; sets: BudgetSet[]; activeSet: ActiveSet }>(`/api/budget?q=${encodeURIComponent(search)}`).then((data) => {
       setEntries(data.entries)
       setCategories(data.categories)
       setFamily(data.family)
       setPlans(data.plans)
+      setSets(data.sets || [])
+      setActiveSet(data.activeSet)
     })
   }
   useEffect(() => { load('').catch((caught) => setNote(caught.message)) }, [])
@@ -87,20 +96,26 @@ export function BudgetPage() {
   }
 
   const chfPreview = form.currency === 'CHF' ? Number(form.amount) : Number(form.amount) * Number(form.exchangeRate)
-  const frequencyRank: Record<string, number> = { once: 0, weekly: 1, biweekly: 2, monthly: 3, quarterly: 4, semiannual: 5, yearly: 6 }
-  const shownEntries = sortBy(entries, (entry) => {
+  const frequencyRank: Record<string, number> = { once: 0, weekly: 1, biweekly: 2, monthly: 3, bimonthly: 4, quarterly: 5, semiannual: 6, yearly: 7 }
+  const changedCount = entries.filter((entry) => entry.change).length
+  const shownEntries = applySort(entries, entrySort.sort, entrySort.dir, (entry) => {
     if (entrySort.sort === 'description') return entry.description
     if (entrySort.sort === 'family') return entry.familyMember || ''
     if (entrySort.sort === 'schedule') return `${frequencyRank[entry.frequency] ?? 9} ${entry.schedule}`
     if (entrySort.sort === 'amount') return entry.direction === 'expense' ? -Number(entry.chfAmount) : Number(entry.chfAmount)
     return entry.firstPayDate
-  }, entrySort.dir)
-  const shownPlans = sortBy(plans, (item) => {
+  })
+  const shownSets = applySort(sets, setSort.sort, setSort.dir, (item) => {
+    if (setSort.sort === 'name') return item.name
+    if (setSort.sort === 'entryCount') return Number(item.entryCount)
+    return String(item.createdAt)
+  })
+  const shownPlans = applySort(plans, listSort.sort, listSort.dir, (item) => {
     if (listSort.sort === 'title') return item.title
     if (listSort.sort === 'days') return Number(item.days)
     if (listSort.sort === 'startAmount') return Number(item.startAmount)
     return String(item.startDate).slice(0, 10)
-  }, listSort.dir)
+  })
 
   return (
     <div className="page">
@@ -147,6 +162,7 @@ export function BudgetPage() {
                 <option value="weekly">Weekly</option>
                 <option value="biweekly">Every 2 weeks</option>
                 <option value="monthly">Monthly</option>
+                <option value="bimonthly">Every 2 months</option>
                 <option value="quarterly">Quarterly</option>
                 <option value="semiannual">Every 6 months</option>
                 <option value="yearly">Yearly</option>
@@ -215,6 +231,7 @@ export function BudgetPage() {
           <h2>Entries</h2>
           <input placeholder="Search description, contact, person, category" value={query} onChange={(event) => { setQuery(event.target.value); load(event.target.value) }} />
         </div>
+        <p className="muted">{activeSet ? <>Loaded set: <strong>{activeSet.name}</strong>{changedCount ? ` · ${changedCount} ${changedCount === 1 ? 'entry is' : 'entries are'} changed` : ''}</> : 'No budget set is loaded.'}</p>
         {!entries.length && <p className="empty muted">No budget entries yet.</p>}
         <div className="table-wrap">
           <table>
@@ -230,9 +247,9 @@ export function BudgetPage() {
             </thead>
             <tbody>
               {shownEntries.map((entry) => (
-                <tr key={entry.id}>
+                <tr key={`${entry.change || 'same'}-${entry.id}`} className={entry.change === 'edited' ? 'entry-changed' : entry.change === 'added' ? 'entry-added' : entry.change === 'removed' ? 'entry-removed' : undefined}>
                   <td>{entry.firstPayDate}</td>
-                  <td className="wrap">{entry.description}{entry.contactName ? <div className="muted">{entry.contactName}</div> : null}{entry.category ? <span className="tag">{entry.category}</span> : null}</td>
+                  <td className="wrap">{entry.description}{entry.contactName ? <div className="muted">{entry.contactName}</div> : null}{entry.category ? <span className="tag">{entry.category}</span> : null}{entry.change === 'edited' ? <span className="tag warn">Changed</span> : entry.change === 'added' ? <span className="tag">Added</span> : entry.change === 'removed' ? <span className="tag bad">Removed</span> : null}</td>
                   <td>{entry.familyMember}</td>
                   <td>{entry.schedule}{entry.inflationPercent ? <div className="muted">+{entry.inflationPercent}% / year</div> : null}</td>
                   <td className={entry.direction === 'expense' ? 'debit' : 'credit'}>
@@ -240,13 +257,68 @@ export function BudgetPage() {
                     {entry.currency !== 'CHF' && <div className="muted">{money(entry.direction === 'expense' ? -entry.chfAmount : entry.chfAmount)} · rate {entry.exchangeRate}</div>}
                   </td>
                   <td>
-                    <button className="btn small secondary" type="button" onClick={() => edit(entry)}>Edit</button>
-                    <button className="btn small danger" type="button" onClick={() => run(async () => { if (!confirm('Delete this budget entry?')) return; await api(`/api/budget/${entry.id}`, { method: 'DELETE' }); await load() })}>Delete</button>
+                    <div className="row">
+                      {entry.change !== 'removed' && <button className="btn small secondary" type="button" onClick={() => edit(entry)}>Edit</button>}
+                      {entry.change !== 'removed' && <button className="btn small danger" type="button" onClick={() => run(async () => { if (!confirm('Delete this budget entry?')) return; await api(`/api/budget/${entry.id}`, { method: 'DELETE' }); await load() })}>Delete</button>}
+                      {entry.change && <button className="btn small" type="button" disabled={busy} onClick={() => run(async () => {
+                        if (entry.change === 'removed') await api(`/api/budget/removed/${entry.id}/restore`, { method: 'POST' })
+                        else await api(`/api/budget/${entry.id}/undo`, { method: 'POST' })
+                        setOpen(false)
+                        setNote(entry.change === 'added' ? 'Removed the added entry.' : 'Undid the change.')
+                        await load()
+                      })}>Undo</button>}
+                    </div>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      <div className="card stack">
+        <h2>Budget sets</h2>
+        <p className="muted">Give this list of entries a name to keep a copy. Changing an entry afterwards leaves the saved set as it was. Loading a set replaces the entries shown here. Save the current entries under another name first if you want to keep those changes.</p>
+        <form className="row" onSubmit={(event) => {
+          event.preventDefault()
+          run(async () => {
+            const saved = await api<{ name: string; entryCount: number }>('/api/budget-sets', { method: 'POST', body: JSON.stringify({ name: setName }) })
+            setSetName('')
+            setNote(`Saved budget set “${saved.name}” with ${saved.entryCount} entries.`)
+            await load()
+          })
+        }}>
+          <label className="field grow">Set name<input value={setName} onChange={(event) => setSetName(event.target.value)} placeholder="For example, 2027 household" required /></label>
+          <button className="btn" type="submit" disabled={busy || !entries.length}>Save current entries</button>
+        </form>
+        {!!sets.length && (
+          <div className="sort-row">
+            <SortLink label="Name" column="name" {...setSort} />
+            <SortLink label="Saved" column="createdAt" first="desc" {...setSort} />
+            <SortLink label="Entries" column="entryCount" first="desc" {...setSort} />
+          </div>
+        )}
+        <div className="stripes">
+          {shownSets.map((item) => (
+            <div className="spread" key={item.id}>
+              <span>{item.name}<br /><span className="muted">{String(item.createdAt).slice(0, 16)} · {Number(item.entryCount)} entries</span></span>
+              <span className="row">
+                <button className="btn small" type="button" disabled={busy} onClick={() => run(async () => {
+                  if (!confirm(`Replace the current budget entries with “${item.name}”? Changes that are not saved as a set will be lost. Saved day-by-day lists stay.`)) return
+                  const loaded = await api<{ name: string; entryCount: number }>(`/api/budget-sets/${item.id}/load`, { method: 'POST' })
+                  setOpen(false)
+                  setNote(`Loaded budget set “${loaded.name}” with ${loaded.entryCount} entries.`)
+                  await load()
+                })}>Load</button>
+                <button className="btn small danger" type="button" disabled={busy} onClick={() => run(async () => {
+                  if (!confirm(`Delete the budget set “${item.name}”? The current budget entries stay.`)) return
+                  await api(`/api/budget-sets/${item.id}`, { method: 'DELETE' })
+                  setNote(`Deleted budget set “${item.name}”.`)
+                  await load()
+                })}>Delete</button>
+              </span>
+            </div>
+          ))}
         </div>
       </div>
 

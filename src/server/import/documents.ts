@@ -1,4 +1,5 @@
 import { cleanText, compactIban } from '../http.ts'
+import { parsePhotoReceipt } from './photoReceipt.ts'
 import type { ParsedHealth, ParsedHealthcare, ParsedItem, ParsedReceipt, ParsedReceipts } from './types.ts'
 import { isLoneAmount, normalizePdf, parseAmount, parseDateParts } from './text.ts'
 
@@ -136,6 +137,7 @@ export function parseReceiptText(text: string): ParsedReceipts {
     const receipts = chunks.map(parseMigrosChunk).filter((receipt): receipt is ParsedReceipt => Boolean(receipt))
     if (receipts.length) return { kind: 'receipts', receipts }
   }
+  if (/denner|landi|ochsner/i.test(raw)) return parsePhotoReceipt(raw, null)
   const total = parseAmount((raw.match(/Total(?:\s+CHF)?\s+([0-9][0-9'.,]*)/i) || [])[1] || '')
   const chain = /migros/i.test(raw) ? 'Migros' : /coop/i.test(raw) ? 'Coop' : /denner/i.test(raw) ? 'Denner' : /aldi/i.test(raw) ? 'Aldi' : /lidl/i.test(raw) ? 'Lidl' : null
   return {

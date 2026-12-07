@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import { sortBy } from '../sort'
+import { applySort } from '../sort'
 import { Banner, SortLink, useBusy, useColumnSort, useUser } from '../ui'
 
 type Account = { id: string; firstName: string; lastName: string; email: string; role: string; createdAt: string }
@@ -75,7 +75,7 @@ export function AdminPage() {
           <SortLink label="Role" column="role" {...userSort} />
         </div>
       )}
-      {sortBy(users, (user) => user[userSort.sort as keyof Account] || '', userSort.dir).map((user) => {
+      {applySort(users, userSort.sort, userSort.dir, (user) => String(user[userSort.sort as keyof Account] || '')).map((user) => {
         const draft = drafts[user.id]
         if (!draft) return null
         return (

@@ -70,4 +70,16 @@ export async function migrate(): Promise<void> {
   if (!(columns as unknown[]).length) {
     await pool.query("ALTER TABLE budget_entries ADD COLUMN weekend_shift VARCHAR(10) NOT NULL DEFAULT 'keep' AFTER inflation_percent")
   }
+  const [stocked] = await pool.query("SHOW COLUMNS FROM receipt_items LIKE 'stocked'")
+  if (!(stocked as unknown[]).length) {
+    await pool.query('ALTER TABLE receipt_items ADD COLUMN stocked TINYINT NOT NULL DEFAULT 1 AFTER expiry_date')
+  }
+  const [setEntry] = await pool.query("SHOW COLUMNS FROM budget_entries LIKE 'set_entry_id'")
+  if (!(setEntry as unknown[]).length) {
+    await pool.query('ALTER TABLE budget_entries ADD COLUMN set_entry_id CHAR(36) NULL AFTER notes, ADD KEY idx_budget_set_entry (set_entry_id)')
+  }
+  const [setLink] = await pool.query("SELECT CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'budget_entries' AND CONSTRAINT_NAME = 'fk_budget_set_entry'")
+  if (!(setLink as unknown[]).length) {
+    await pool.query('ALTER TABLE budget_entries ADD CONSTRAINT fk_budget_set_entry FOREIGN KEY (set_entry_id) REFERENCES budget_set_entries(id) ON DELETE SET NULL')
+  }
 }
