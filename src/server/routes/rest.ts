@@ -5,6 +5,7 @@ import { currentUser, requireAdmin } from '../auth.ts'
 import { exec, many, one } from '../db.ts'
 import { HttpError, round2 } from '../http.ts'
 import { mailConfigured } from '../mail.ts'
+import { seedUserDefaults } from '../seed.ts'
 import { addDays, expandEntry, type BudgetEntry, type Frequency } from '../budgetMath.ts'
 
 export function registerAnalysis(app: FastifyInstance): void {
@@ -49,7 +50,7 @@ export function registerAnalysis(app: FastifyInstance): void {
       FROM transactions WHERE user_id = ? AND booking_date >= ?`, [user.id, from])
     const recent = await many(`SELECT id, booking_date AS bookingDate, description, provider, currency, amount, chf_amount AS chfAmount, category
       FROM transactions WHERE user_id = ? ORDER BY booking_date DESC, id DESC LIMIT 8`, [user.id])
-    const entries = await many<BudgetEntry & { first_pay_date: string; occurrence_count: number | null; until_date: string | null; contact_name: string | null; exchange_rate: number | null; chf_amount: number; family_member: string | null; inflation_percent: number }>(`SELECT id, first_pay_date, frequency, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, notes FROM budget_entries WHERE user_id = ?`, [user.id])
+    const entries = await many<BudgetEntry & { first_pay_date: string; occurrence_count: number | null; until_date: string | null; contact_name: string | null; exchange_rate: number | null; chf_amount: number; family_member: string | null; inflation_percent: number; weekend_shift: string | null }>(`SELECT id, first_pay_date, frequency, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, weekend_shift, notes FROM budget_entries WHERE user_id = ?`, [user.id])
     const today = now.toISOString().slice(0, 10)
     const upcoming = entries.flatMap((row) => expandEntry({
       id: row.id,
@@ -68,6 +69,7 @@ export function registerAnalysis(app: FastifyInstance): void {
       category: row.category,
       inflationPercent: Number(row.inflation_percent),
       notes: null,
+      weekendShift: row.weekend_shift === 'before' || row.weekend_shift === 'after' ? row.weekend_shift : 'keep',
     }, today, addDays(today, 45))).sort((a, b) => a.dueDate.localeCompare(b.dueDate)).slice(0, 6)
     return {
       monthSpent: round2(Number(totals?.spent || 0)),
@@ -121,7 +123,23 @@ export function registerSettings(app: FastifyInstance): void {
 
   app.delete('/api/categories/:id', async (request) => {
     const user = await currentUser(request)
-    await exec('DELETE FROM categories WHERE id = ? AND user_id = ?', [(request.params as { id: string }).id, user.id])
+    const { id } = request.params as { id: string }
+    const category = await one<{ name: string }>('SELECT name FROM categories WHERE id = ? AND user_id = ?', [id, user.id])
+    if (!category) throw new HttpError(404, 'Category not found')
+    const entries = await one<{ total: number }>('SELECT COUNT(*) AS total FROM budget_entries WHERE user_id = ? AND category = ?', [user.id, category.name])
+    const lines = await one<{ total: number }>('SELECT COUNT(*) AS total FROM budget_plan_lines l JOIN budget_plans p ON p.id = l.plan_id WHERE p.user_id = ? AND l.category = ?', [user.id, category.name])
+    const transactions = await one<{ total: number }>('SELECT COUNT(*) AS total FROM transactions WHERE user_id = ? AND category = ?', [user.id, category.name])
+    const entryCount = Number(entries?.total || 0)
+    const lineCount = Number(lines?.total || 0)
+    const transactionCount = Number(transactions?.total || 0)
+    if (entryCount || lineCount || transactionCount) {
+      const parts: string[] = []
+      if (entryCount) parts.push(`${entryCount} budget ${entryCount === 1 ? 'entry' : 'entries'}`)
+      if (lineCount) parts.push(`${lineCount} ${lineCount === 1 ? 'row' : 'rows'} in saved lists`)
+      if (transactionCount) parts.push(`${transactionCount} ${transactionCount === 1 ? 'transaction' : 'transactions'}`)
+      throw new HttpError(409, `${category.name} is still used by ${parts.join(' and ')}. Change that category there before deleting it.`)
+    }
+    await exec('DELETE FROM categories WHERE id = ? AND user_id = ?', [id, user.id])
     return { ok: true }
   })
 
@@ -135,7 +153,20 @@ export function registerSettings(app: FastifyInstance): void {
 
   app.delete('/api/family/:id', async (request) => {
     const user = await currentUser(request)
-    await exec('DELETE FROM family_members WHERE id = ? AND user_id = ?', [(request.params as { id: string }).id, user.id])
+    const { id } = request.params as { id: string }
+    const member = await one<{ name: string }>('SELECT name FROM family_members WHERE id = ? AND user_id = ?', [id, user.id])
+    if (!member) throw new HttpError(404, 'Family member not found')
+    const entries = await one<{ total: number }>('SELECT COUNT(*) AS total FROM budget_entries WHERE user_id = ? AND family_member = ?', [user.id, member.name])
+    const lines = await one<{ total: number }>('SELECT COUNT(*) AS total FROM budget_plan_lines l JOIN budget_plans p ON p.id = l.plan_id WHERE p.user_id = ? AND l.family_member = ?', [user.id, member.name])
+    const entryCount = Number(entries?.total || 0)
+    const lineCount = Number(lines?.total || 0)
+    if (entryCount || lineCount) {
+      const parts: string[] = []
+      if (entryCount) parts.push(`${entryCount} budget ${entryCount === 1 ? 'entry' : 'entries'}`)
+      if (lineCount) parts.push(`${lineCount} ${lineCount === 1 ? 'row' : 'rows'} in saved lists`)
+      throw new HttpError(409, `${member.name} is still used by ${parts.join(' and ')}. Change that name there before deleting it.`)
+    }
+    await exec('DELETE FROM family_members WHERE id = ? AND user_id = ?', [id, user.id])
     return { ok: true }
   })
 
@@ -147,6 +178,29 @@ export function registerSettings(app: FastifyInstance): void {
 }
 
 export function registerAdmin(app: FastifyInstance): void {
+  app.post('/api/admin/users', async (request, reply) => {
+    await requireAdmin(request)
+    const body = request.body as Record<string, unknown>
+    const firstName = String(body.firstName || '').trim().slice(0, 100)
+    const lastName = String(body.lastName || '').trim().slice(0, 100)
+    const email = String(body.email || '').trim().toLowerCase()
+    const role = body.role === 'admin' ? 'admin' : 'user'
+    const password = String(body.password || '')
+    if (!firstName || !lastName) throw new HttpError(400, 'First name and last name are required')
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Enter a valid email address')
+    if (password.length < 8) throw new HttpError(400, 'Password needs at least 8 characters')
+    const existing = await one('SELECT id FROM users WHERE email = ?', [email])
+    if (existing) throw new HttpError(409, 'An account with that email already exists')
+    const id = randomUUID()
+    await exec('INSERT INTO users (id, first_name, last_name, email, password_hash, role) VALUES (?, ?, ?, ?, ?, ?)', [
+      id, firstName, lastName, email, await bcrypt.hash(password, 10), role,
+    ])
+    await seedUserDefaults(id)
+    const sameName = await one<{ total: number }>('SELECT COUNT(*) AS total FROM users WHERE LOWER(TRIM(first_name)) = LOWER(?)', [firstName])
+    reply.code(201)
+    return { id, firstName, lastName, email, role, sharedFirstName: Number(sameName?.total || 0) > 1 }
+  })
+
   app.get('/api/admin/users', async (request) => {
     await requireAdmin(request)
     const users = await many('SELECT id, first_name AS firstName, last_name AS lastName, email, role, created_at AS createdAt FROM users ORDER BY created_at')

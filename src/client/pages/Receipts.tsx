@@ -1,7 +1,8 @@
 import { useEffect, useState, type ChangeEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, money } from '../api'
-import { Banner, useBusy } from '../ui'
+import { sortBy } from '../sort'
+import { Banner, SortHeader, SortLink, useBusy, useColumnSort } from '../ui'
 import { TransactionPicker } from './Healthcare'
 
 type Receipt = { id: string; storeName: string | null; storeChain: string | null; purchasedAt: string | null; totalAmount: number | null; currency: string; paymentMethod: string | null; cardHint: string | null; transactionId: string | null; itemCount: number }
@@ -12,6 +13,7 @@ export function ReceiptsPage() {
   const [receipts, setReceipts] = useState<Receipt[]>([])
   const [query, setQuery] = useState('')
   const { error, note, setNote, run } = useBusy()
+  const receiptSort = useColumnSort('date', 'desc')
   function load(search = query) { return api<{ receipts: Receipt[] }>(`/api/receipts?q=${encodeURIComponent(search)}`).then((data) => setReceipts(data.receipts)) }
   useEffect(() => { load('').catch((caught) => setNote(caught.message)) }, [])
 
@@ -28,6 +30,14 @@ export function ReceiptsPage() {
     })
   }
 
+  const shown = sortBy(receipts, (receipt) => {
+    if (receiptSort.sort === 'store') return receipt.storeName || receipt.storeChain || ''
+    if (receiptSort.sort === 'items') return Number(receipt.itemCount)
+    if (receiptSort.sort === 'total') return receipt.totalAmount == null ? null : Number(receipt.totalAmount)
+    if (receiptSort.sort === 'payment') return receipt.paymentMethod || ''
+    return receipt.purchasedAt ? String(receipt.purchasedAt) : ''
+  }, receiptSort.dir)
+
   return (
     <div className="page">
       <div className="spread">
@@ -42,9 +52,17 @@ export function ReceiptsPage() {
       <input placeholder="Search store or item" value={query} onChange={(event) => { setQuery(event.target.value); load(event.target.value) }} />
       <div className="card table-wrap">
         <table>
-          <thead><tr><th>Date</th><th>Store</th><th>Items</th><th>Total</th><th>Payment</th></tr></thead>
+          <thead>
+            <tr>
+              <SortHeader label="Date" column="date" first="desc" {...receiptSort} />
+              <SortHeader label="Store" column="store" {...receiptSort} />
+              <SortHeader label="Items" column="items" first="desc" {...receiptSort} />
+              <SortHeader label="Total" column="total" first="desc" {...receiptSort} />
+              <SortHeader label="Payment" column="payment" {...receiptSort} />
+            </tr>
+          </thead>
           <tbody>
-            {receipts.map((receipt) => (
+            {shown.map((receipt) => (
               <tr key={receipt.id}>
                 <td><Link to={`/receipts/${receipt.id}`}>{receipt.purchasedAt ? String(receipt.purchasedAt).slice(0, 16) : 'No date'}</Link></td>
                 <td>{receipt.storeName || receipt.storeChain || 'Receipt'}</td>
@@ -76,6 +94,17 @@ export function ReceiptDetailPage() {
   const [suggestions, setSuggestions] = useState<{ id: string; bookingDate: string; description: string; provider: string; amount: number; currency: string; chfAmount: number | null }[]>([])
   const [linkedLabel, setLinkedLabel] = useState('')
   const { error, note, setNote, busy, run } = useBusy()
+  const itemSort = useColumnSort('', 'asc')
+  const suggestionSort = useColumnSort('date', 'desc')
+  function onSortItems(column: string, first: 'asc' | 'desc') {
+    const nextDir = itemSort.sort === column ? (itemSort.dir === 'asc' ? 'desc' : 'asc') : first
+    itemSort.onSort(column, first)
+    setItems((current) => sortBy(current, (item) => {
+      if (column === 'total') return item.lineTotal
+      if (column === 'expiry') return item.expiryDate || ''
+      return item.description
+    }, nextDir))
+  }
 
   useEffect(() => {
     api<{ receipt: Record<string, unknown>; items: Item[]; suggestions: typeof suggestions }>(`/api/receipts/${id}`).then((data) => {
@@ -122,7 +151,14 @@ export function ReceiptDetailPage() {
           <label className="field">Payment<input value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)} /></label>
           <label className="field">Card ending<input value={cardHint} onChange={(event) => setCardHint(event.target.value)} /></label>
         </div>
-        <h2>Items</h2>
+        <div className="spread">
+          <h2>Items</h2>
+          <div className="sort-row">
+            <SortLink label="Description" column="description" {...itemSort} onSort={onSortItems} />
+            <SortLink label="Line total" column="total" first="desc" {...itemSort} onSort={onSortItems} />
+            <SortLink label="Expiry" column="expiry" first="asc" {...itemSort} onSort={onSortItems} />
+          </div>
+        </div>
         {items.map((item, index) => (
           <div className="grid-3" key={index}>
             <label className="field">Description<input value={item.description} onChange={(event) => update(index, { description: event.target.value })} /></label>
@@ -136,8 +172,19 @@ export function ReceiptDetailPage() {
         <button className="btn secondary" type="button" onClick={() => setItems([...items, { description: '', quantity: 1, weight: null, unitPrice: null, lineTotal: null, expiryDate: null }])}>Add item</button>
         {!!suggestions.length && (
           <div className="stack">
-            <h2>Possible card or bank payments</h2>
-            {suggestions.map((row) => (
+            <div className="spread">
+              <h2>Possible card or bank payments</h2>
+              <div className="sort-row">
+                <SortLink label="Date" column="date" first="desc" {...suggestionSort} />
+                <SortLink label="Description" column="description" {...suggestionSort} />
+                <SortLink label="Amount" column="amount" first="desc" {...suggestionSort} />
+              </div>
+            </div>
+            {sortBy(suggestions, (row) => {
+              if (suggestionSort.sort === 'description') return row.description
+              if (suggestionSort.sort === 'amount') return row.chfAmount ?? row.amount
+              return String(row.bookingDate)
+            }, suggestionSort.dir).map((row) => (
               <button className="btn secondary" type="button" key={row.id} onClick={() => setTransactionId(row.id)}>
                 {String(row.bookingDate).slice(0, 10)} · {row.provider} · {row.description} · {money(row.chfAmount ?? row.amount)}
               </button>

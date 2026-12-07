@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import bcrypt from 'bcryptjs'
 import { currentUser, sessionCookie } from '../auth.ts'
-import { one, exec } from '../db.ts'
+import { one, many, exec } from '../db.ts'
 import { HttpError } from '../http.ts'
 import { newToken, seedUserDefaults, sha256 } from '../seed.ts'
 import { mailConfigured, sendPasswordReset } from '../mail.ts'
@@ -71,10 +71,18 @@ export function registerAuth(app: FastifyInstance): void {
   app.post('/api/auth/login', async (request, reply) => {
     if (tooMany(request.ip)) throw new HttpError(429, 'Too many sign-in attempts. Wait a few minutes.')
     const body = request.body as Record<string, unknown>
-    const email = emailOf(body.email)
+    const login = String(body.email || '').trim()
     const password = String(body.password || '')
-    const user = await one<UserRow>('SELECT id, first_name, last_name, email, role, password_hash FROM users WHERE email = ?', [email])
-    if (!user || !(await bcrypt.compare(password, user.password_hash))) throw new HttpError(401, 'Email or password is wrong')
+    if (!login || !password) throw new HttpError(400, 'Enter your email or first name, and a password')
+    let user: UserRow | null
+    if (login.includes('@')) {
+      user = await one<UserRow>('SELECT id, first_name, last_name, email, role, password_hash FROM users WHERE email = ?', [login.toLowerCase()])
+    } else {
+      const matches = await many<UserRow>('SELECT id, first_name, last_name, email, role, password_hash FROM users WHERE LOWER(TRIM(first_name)) = LOWER(?)', [login])
+      if (matches.length > 1) throw new HttpError(409, 'More than one person has this first name. Sign in with the email address.')
+      user = matches[0] ?? null
+    }
+    if (!user || !(await bcrypt.compare(password, user.password_hash))) throw new HttpError(401, 'Those sign-in details are wrong')
     const token = app.jwt.sign({ sub: user.id, role: user.role, email: user.email }, { expiresIn: '14d' })
     reply.setCookie(sessionCookie, token, cookieOptions())
     return publicUser(user)

@@ -1,4 +1,4 @@
-import 'dotenv/config'
+import './env.ts'
 import path from 'node:path'
 import { existsSync } from 'node:fs'
 import Fastify from 'fastify'

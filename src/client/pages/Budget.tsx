@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, money, today } from '../api'
-import { Banner, useBusy } from '../ui'
+import { sortBy } from '../sort'
+import { Banner, SortHeader, SortLink, useBusy, useColumnSort } from '../ui'
 
 type Entry = {
   id: string
@@ -21,13 +22,14 @@ type Entry = {
   inflationPercent: number
   notes: string | null
   schedule: string
+  weekendShift: 'keep' | 'before' | 'after'
 }
 
 type Plan = { id: string; title: string; startDate: string; days: number; startAmount: number }
 
 const empty = {
   description: '', contactName: '', familyMember: '', category: '', direction: 'expense', firstPayDate: today(),
-  frequency: 'monthly', endMode: 'open', occurrenceCount: '12', untilDate: '', amount: '', currency: 'CHF', exchangeRate: '', inflationPercent: '0', notes: '',
+  frequency: 'monthly', endMode: 'open', occurrenceCount: '12', untilDate: '', amount: '', currency: 'CHF', exchangeRate: '', inflationPercent: '0', weekendShift: 'keep', notes: '',
 }
 
 export function BudgetPage() {
@@ -39,8 +41,12 @@ export function BudgetPage() {
   const [form, setForm] = useState({ ...empty })
   const [editing, setEditing] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
+  const [reveal, setReveal] = useState(0)
+  const formRef = useRef<HTMLFormElement>(null)
   const [plan, setPlan] = useState({ startDate: today(), days: '360', startAmount: '0', title: '' })
   const { error, note, setNote, busy, run } = useBusy()
+  const entrySort = useColumnSort('firstPayDate', 'asc')
+  const listSort = useColumnSort('startDate', 'desc')
 
   function load(search = query) {
     return api<{ entries: Entry[]; categories: string[]; family: string[]; plans: Plan[] }>(`/api/budget?q=${encodeURIComponent(search)}`).then((data) => {
@@ -51,10 +57,15 @@ export function BudgetPage() {
     })
   }
   useEffect(() => { load('').catch((caught) => setNote(caught.message)) }, [])
+  useEffect(() => {
+    if (!reveal) return
+    formRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  }, [reveal])
 
   function edit(entry: Entry) {
     setEditing(entry.id)
     setOpen(true)
+    setReveal((count) => count + 1)
     setForm({
       description: entry.description,
       contactName: entry.contactName || '',
@@ -70,11 +81,26 @@ export function BudgetPage() {
       currency: entry.currency,
       exchangeRate: entry.exchangeRate && entry.currency !== 'CHF' ? String(entry.exchangeRate) : '',
       inflationPercent: String(entry.inflationPercent),
+      weekendShift: entry.weekendShift || 'keep',
       notes: entry.notes || '',
     })
   }
 
   const chfPreview = form.currency === 'CHF' ? Number(form.amount) : Number(form.amount) * Number(form.exchangeRate)
+  const frequencyRank: Record<string, number> = { once: 0, weekly: 1, biweekly: 2, monthly: 3, quarterly: 4, semiannual: 5, yearly: 6 }
+  const shownEntries = sortBy(entries, (entry) => {
+    if (entrySort.sort === 'description') return entry.description
+    if (entrySort.sort === 'family') return entry.familyMember || ''
+    if (entrySort.sort === 'schedule') return `${frequencyRank[entry.frequency] ?? 9} ${entry.schedule}`
+    if (entrySort.sort === 'amount') return entry.direction === 'expense' ? -Number(entry.chfAmount) : Number(entry.chfAmount)
+    return entry.firstPayDate
+  }, entrySort.dir)
+  const shownPlans = sortBy(plans, (item) => {
+    if (listSort.sort === 'title') return item.title
+    if (listSort.sort === 'days') return Number(item.days)
+    if (listSort.sort === 'startAmount') return Number(item.startAmount)
+    return String(item.startDate).slice(0, 10)
+  }, listSort.dir)
 
   return (
     <div className="page">
@@ -82,12 +108,12 @@ export function BudgetPage() {
         <h1>Budget</h1>
         <div className="row">
           <a className="btn secondary" href="/api/budget/export">Excel</a>
-          <button className="btn" onClick={() => { setEditing(null); setForm({ ...empty, firstPayDate: today() }); setOpen(true) }}>Add entry</button>
+          <button className="btn" type="button" onClick={() => { setEditing(null); setForm({ ...empty, firstPayDate: today() }); setOpen(true); setReveal((count) => count + 1) }}>Add entry</button>
         </div>
       </div>
       <Banner error={error} note={note} />
       {open && (
-        <form className="card stack" onSubmit={(event) => {
+        <form className="card stack" id="budget-entry-form" ref={formRef} onSubmit={(event) => {
           event.preventDefault()
           run(async () => {
             const body = { ...form, amount: Number(form.amount), exchangeRate: form.exchangeRate ? Number(form.exchangeRate) : null, occurrenceCount: Number(form.occurrenceCount), inflationPercent: Number(form.inflationPercent) }
@@ -122,9 +148,19 @@ export function BudgetPage() {
                 <option value="biweekly">Every 2 weeks</option>
                 <option value="monthly">Monthly</option>
                 <option value="quarterly">Quarterly</option>
+                <option value="semiannual">Every 6 months</option>
                 <option value="yearly">Yearly</option>
               </select>
             </label>
+            {form.frequency !== 'once' && (
+              <label className="field">If it falls on a weekend
+                <select value={form.weekendShift} onChange={(event) => setForm({ ...form, weekendShift: event.target.value })}>
+                  <option value="keep">Keep that date</option>
+                  <option value="before">Pay the weekday before</option>
+                  <option value="after">Pay the weekday after</option>
+                </select>
+              </label>
+            )}
             <label className="field">Ends
               <select value={form.endMode} onChange={(event) => setForm({ ...form, endMode: event.target.value })}>
                 <option value="open">Keep going for the whole budget list</option>
@@ -143,7 +179,7 @@ export function BudgetPage() {
             <label className="field">Yearly increase %<input type="number" min="0" step="0.1" value={form.inflationPercent} onChange={(event) => setForm({ ...form, inflationPercent: event.target.value })} /></label>
           </div>
           <p className="muted">{form.currency === 'CHF' ? money(Number(form.amount) || 0) : `${form.amount || 0} ${form.currency} · ${Number.isFinite(chfPreview) ? money(chfPreview) : 'CHF —'} · rate ${form.exchangeRate || '—'}`}</p>
-          <p className="muted">The increase applies on each anniversary of the first pay date and compounds. A car insurance of 100 with 5% becomes 105 the next year.</p>
+          <p className="muted">The increase applies on each anniversary of the first pay date and compounds. A car insurance of 100 with 5% becomes 105 the next year. A repeated payment that lands on Saturday or Sunday can move to Friday or Monday. The following payment still uses the original day.</p>
           <label className="field">Notes<textarea value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} /></label>
           <div className="row">
             <button className="btn" disabled={busy} type="submit">{editing ? 'Save changes' : 'Save entry'}</button>
@@ -182,9 +218,18 @@ export function BudgetPage() {
         {!entries.length && <p className="empty muted">No budget entries yet.</p>}
         <div className="table-wrap">
           <table>
-            <thead><tr><th>First date</th><th className="wrap">Description</th><th>For</th><th>Schedule</th><th>Amount</th><th></th></tr></thead>
+            <thead>
+              <tr>
+                <SortHeader label="First date" column="firstPayDate" first="asc" {...entrySort} />
+                <SortHeader label="Description" column="description" className="wrap" {...entrySort} />
+                <SortHeader label="For" column="family" {...entrySort} />
+                <SortHeader label="Schedule" column="schedule" {...entrySort} />
+                <SortHeader label="Amount" column="amount" first="desc" {...entrySort} />
+                <th></th>
+              </tr>
+            </thead>
             <tbody>
-              {entries.map((entry) => (
+              {shownEntries.map((entry) => (
                 <tr key={entry.id}>
                   <td>{entry.firstPayDate}</td>
                   <td className="wrap">{entry.description}{entry.contactName ? <div className="muted">{entry.contactName}</div> : null}{entry.category ? <span className="tag">{entry.category}</span> : null}</td>
@@ -195,8 +240,8 @@ export function BudgetPage() {
                     {entry.currency !== 'CHF' && <div className="muted">{money(entry.direction === 'expense' ? -entry.chfAmount : entry.chfAmount)} · rate {entry.exchangeRate}</div>}
                   </td>
                   <td>
-                    <button className="btn small secondary" onClick={() => edit(entry)}>Edit</button>
-                    <button className="btn small danger" onClick={() => run(async () => { if (!confirm('Delete this budget entry?')) return; await api(`/api/budget/${entry.id}`, { method: 'DELETE' }); await load() })}>Delete</button>
+                    <button className="btn small secondary" type="button" onClick={() => edit(entry)}>Edit</button>
+                    <button className="btn small danger" type="button" onClick={() => run(async () => { if (!confirm('Delete this budget entry?')) return; await api(`/api/budget/${entry.id}`, { method: 'DELETE' }); await load() })}>Delete</button>
                   </td>
                 </tr>
               ))}
@@ -208,10 +253,26 @@ export function BudgetPage() {
       <div className="card stack">
         <h2>Saved lists</h2>
         {!plans.length && <p className="muted">A list is the day-by-day projection you can export and match to real transactions.</p>}
-        {plans.map((item) => (
+        {!!plans.length && (
+          <div className="sort-row">
+            <SortLink label="Name" column="title" {...listSort} />
+            <SortLink label="Start" column="startDate" first="desc" {...listSort} />
+            <SortLink label="Days" column="days" first="desc" {...listSort} />
+            <SortLink label="Starting cash" column="startAmount" first="desc" {...listSort} />
+          </div>
+        )}
+        {shownPlans.map((item) => (
           <div className="spread" key={item.id}>
             <Link to={`/budget/plans/${item.id}`}>{item.title}</Link>
-            <span className="muted">{String(item.startDate).slice(0, 10)} · {item.days} days · start {money(Number(item.startAmount))}</span>
+            <span className="row">
+              <span className="muted">{String(item.startDate).slice(0, 10)} · {item.days} days · start {money(Number(item.startAmount))}</span>
+              <button className="btn small danger" type="button" onClick={() => run(async () => {
+                if (!confirm('Delete this saved list? Budget entries and bank transactions stay.')) return
+                await api(`/api/budget-plans/${item.id}`, { method: 'DELETE' })
+                setNote('List deleted.')
+                await load()
+              })}>Delete</button>
+            </span>
           </div>
         ))}
       </div>

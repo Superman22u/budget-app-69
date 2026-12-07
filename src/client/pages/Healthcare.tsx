@@ -1,6 +1,7 @@
 import { useEffect, useState, type ChangeEvent } from 'react'
 import { api, money } from '../api'
-import { Banner, useBusy } from '../ui'
+import { sortBy } from '../sort'
+import { Banner, SortLink, useBusy, useColumnSort } from '../ui'
 
 type Doc = {
   id: string
@@ -27,6 +28,7 @@ type Doc = {
 export function HealthcarePage() {
   const [documents, setDocuments] = useState<Doc[]>([])
   const { error, note, setNote, busy, run } = useBusy()
+  const docSort = useColumnSort('date', 'desc')
   function load() { return api<{ documents: Doc[] }>('/api/healthcare').then((data) => setDocuments(data.documents)) }
   useEffect(() => { load().catch((caught) => setNote(caught.message)) }, [])
 
@@ -55,7 +57,20 @@ export function HealthcarePage() {
       <Banner error={error} note={note} />
       <p className="muted">A SWICA Leistungsabrechnung is read for the insured person, the bill, your share, and the amount SWICA pays back. If the bank export contains that credit, it is linked. Scanned bills without text are kept so you can type the figures.</p>
       {!documents.length && <div className="card empty muted">No healthcare documents yet.</div>}
-      {documents.map((doc) => <Editor key={doc.id} doc={doc} busy={busy} onSave={(body) => run(async () => { await api(`/api/healthcare/${doc.id}`, { method: 'PUT', body: JSON.stringify(body) }); setNote('Saved.'); await load() })} onDelete={() => run(async () => { await api(`/api/healthcare/${doc.id}`, { method: 'DELETE' }); await load() })} />)}
+      {!!documents.length && (
+        <div className="sort-row">
+          <SortLink label="Date" column="date" first="desc" {...docSort} />
+          <SortLink label="Person" column="person" {...docSort} />
+          <SortLink label="Provider" column="provider" {...docSort} />
+          <SortLink label="Invoice" column="invoice" first="desc" {...docSort} />
+        </div>
+      )}
+      {sortBy(documents, (doc) => {
+        if (docSort.sort === 'person') return doc.insuredName || ''
+        if (docSort.sort === 'provider') return doc.providerName || ''
+        if (docSort.sort === 'invoice') return doc.invoiceAmount
+        return doc.documentDate ? String(doc.documentDate).slice(0, 10) : ''
+      }, docSort.dir).map((doc) => <Editor key={doc.id} doc={doc} busy={busy} onSave={(body) => run(async () => { await api(`/api/healthcare/${doc.id}`, { method: 'PUT', body: JSON.stringify(body) }); setNote('Saved.'); await load() })} onDelete={() => run(async () => { await api(`/api/healthcare/${doc.id}`, { method: 'DELETE' }); await load() })} />)}
     </div>
   )
 }

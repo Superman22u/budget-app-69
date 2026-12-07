@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, money } from '../api'
-import { Banner, useBusy } from '../ui'
+import { sortBy } from '../sort'
+import { Banner, SortHeader, SortLink, useBusy, useColumnSort } from '../ui'
 
 type LinkRow = { id: string; bookingDate: string; description: string; amount: number; currency: string; chfAmount: number | null; provider: string }
 type Line = {
@@ -26,12 +27,15 @@ type SearchRow = { id: string; bookingDate: string; description: string; provide
 
 export function PlanPage() {
   const { id = '' } = useParams()
+  const navigate = useNavigate()
   const [data, setData] = useState<Payload | null>(null)
   const [matching, setMatching] = useState<Line | null>(null)
   const [search, setSearch] = useState('')
   const [found, setFound] = useState<SearchRow[]>([])
   const [picked, setPicked] = useState<string[]>([])
   const { error, note, setNote, busy, run } = useBusy()
+  const lineSort = useColumnSort('dueDate', 'asc')
+  const matchSort = useColumnSort('date', 'desc')
 
   function load() {
     return api<Payload>(`/api/budget-plans/${id}`).then(setData)
@@ -45,6 +49,14 @@ export function PlanPage() {
     }, 250)
     return () => clearTimeout(handle)
   }, [search, matching])
+
+  const lines = sortBy(data?.lines || [], (line) => {
+    if (lineSort.sort === 'description') return line.description
+    if (lineSort.sort === 'budget') return Number(line.chfAmount)
+    if (lineSort.sort === 'actual') return line.actualChf == null ? null : Number(line.actualChf)
+    if (lineSort.sort === 'balance') return Number(line.runningActual)
+    return line.dueDate
+  }, lineSort.dir)
 
   if (!data) return <p className="muted">Loading the budget list…</p>
   return (
@@ -63,6 +75,11 @@ export function PlanPage() {
             await load()
           })}>Match transactions</button>
           <button className="btn secondary" onClick={() => run(async () => { await api(`/api/budget-plans/${id}/clear-matches`, { method: 'POST' }); setNote('Matches cleared.'); await load() })}>Clear matches</button>
+          <button className="btn danger" type="button" onClick={() => run(async () => {
+            if (!confirm('Delete this saved list? Budget entries and bank transactions stay.')) return
+            await api(`/api/budget-plans/${id}`, { method: 'DELETE' })
+            navigate('/budget')
+          })}>Delete list</button>
         </div>
       </div>
       <Banner error={error} note={note} />
@@ -70,10 +87,17 @@ export function PlanPage() {
       <div className="card table-wrap">
         <table>
           <thead>
-            <tr><th>Date</th><th className="wrap">Description</th><th>Budget</th><th>Actual</th><th>Balance</th><th></th></tr>
+            <tr>
+              <SortHeader label="Date" column="dueDate" first="asc" {...lineSort} />
+              <SortHeader label="Description" column="description" className="wrap" {...lineSort} />
+              <SortHeader label="Budget" column="budget" first="desc" {...lineSort} />
+              <SortHeader label="Actual" column="actual" first="desc" {...lineSort} />
+              <SortHeader label="Balance" column="balance" first="desc" {...lineSort} />
+              <th></th>
+            </tr>
           </thead>
           <tbody>
-            {data.lines.map((line) => (
+            {lines.map((line) => (
               <tr key={line.id}>
                 <td>{line.dueDate}</td>
                 <td className="wrap">
@@ -99,8 +123,17 @@ export function PlanPage() {
           <h2>Match {matching.description}</h2>
           <p className="muted">Budgeted {money(matching.chfAmount)}. Search and tick the transactions that belong to this row.</p>
           <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search transactions" />
+          <div className="sort-row">
+            <SortLink label="Date" column="date" first="desc" {...matchSort} />
+            <SortLink label="Description" column="description" {...matchSort} />
+            <SortLink label="Amount" column="amount" first="desc" {...matchSort} />
+          </div>
           <div>
-            {found.map((row) => (
+            {sortBy(found, (row) => {
+              if (matchSort.sort === 'description') return row.description
+              if (matchSort.sort === 'amount') return row.chfAmount ?? row.amount
+              return row.bookingDate
+            }, matchSort.dir).map((row) => (
               <label className="check" key={row.id}>
                 <input type="checkbox" checked={picked.includes(row.id)} onChange={(event) => setPicked(event.target.checked ? [...picked, row.id] : picked.filter((item) => item !== row.id))} />
                 <span>{row.bookingDate} · {row.provider}<br />{row.description}<br /><strong>{row.currency === 'CHF' ? money(row.amount) : `${money(row.amount, row.currency)} · ${money(row.chfAmount)}`}</strong></span>

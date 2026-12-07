@@ -23,6 +23,7 @@ type EntryRow = {
   family_member: string | null
   category: string | null
   inflation_percent: number
+  weekend_shift: string | null
   notes: string | null
 }
 
@@ -44,6 +45,7 @@ function toEntry(row: EntryRow): BudgetEntry {
     category: row.category,
     inflationPercent: Number(row.inflation_percent),
     notes: row.notes,
+    weekendShift: row.weekend_shift === 'before' || row.weekend_shift === 'after' ? row.weekend_shift : 'keep',
   }
 }
 
@@ -90,7 +92,13 @@ function readEntry(body: Record<string, unknown>) {
     category: String(body.category || '').trim().slice(0, 80) || null,
     inflationPercent,
     notes: String(body.notes || '').trim().slice(0, 2000) || null,
+    weekendShift: weekendShiftOf(frequency, body.weekendShift),
   }
+}
+
+function weekendShiftOf(frequency: string, value: unknown): 'keep' | 'before' | 'after' {
+  if (frequency === 'once') return 'keep'
+  return value === 'before' || value === 'after' ? value : 'keep'
 }
 
 async function rememberFamily(userId: string, name: string | null) {
@@ -98,8 +106,13 @@ async function rememberFamily(userId: string, name: string | null) {
   await exec('INSERT IGNORE INTO family_members (id, user_id, name) VALUES (?, ?, ?)', [randomUUID(), userId, name])
 }
 
+async function rememberCategory(userId: string, name: string | null) {
+  if (!name) return
+  await exec('INSERT IGNORE INTO categories (id, user_id, name, kind) VALUES (?, ?, ?, ?)', [randomUUID(), userId, name, 'budget'])
+}
+
 const ENTRY_SQL = `SELECT id, first_pay_date, frequency, occurrence_count, until_date, description, contact_name, direction,
-  amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, notes FROM budget_entries`
+  amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, weekend_shift, notes FROM budget_entries`
 
 export function registerBudget(app: FastifyInstance): void {
   app.get('/api/budget', async (request) => {
@@ -143,6 +156,7 @@ export function registerBudget(app: FastifyInstance): void {
       { header: 'Exchange rate', key: 'rate', width: 16 },
       { header: 'CHF', key: 'chf', width: 14 },
       { header: 'Yearly increase %', key: 'inflation', width: 18 },
+      { header: 'Weekend', key: 'weekend', width: 22 },
       { header: 'Notes', key: 'notes', width: 30 },
     ]
     for (const row of rows) {
@@ -160,6 +174,7 @@ export function registerBudget(app: FastifyInstance): void {
         rate: entry.currency === 'CHF' ? 1 : entry.exchangeRate,
         chf: entry.chfAmount,
         inflation: entry.inflationPercent,
+        weekend: entry.weekendShift === 'before' ? 'Weekday before' : entry.weekendShift === 'after' ? 'Weekday after' : 'Keep the date',
         notes: entry.notes,
       })
     }
@@ -174,11 +189,12 @@ export function registerBudget(app: FastifyInstance): void {
     const user = await currentUser(request)
     const entry = readEntry(request.body as Record<string, unknown>)
     const id = randomUUID()
-    await exec(`INSERT INTO budget_entries (id, user_id, first_pay_date, frequency, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, notes)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
-      id, user.id, entry.firstPayDate, entry.frequency, entry.occurrenceCount, entry.untilDate, entry.description, entry.contactName, entry.direction, entry.amount, entry.currency, entry.exchangeRate, entry.chfAmount, entry.familyMember, entry.category, entry.inflationPercent, entry.notes,
+    await exec(`INSERT INTO budget_entries (id, user_id, first_pay_date, frequency, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, weekend_shift, notes)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+      id, user.id, entry.firstPayDate, entry.frequency, entry.occurrenceCount, entry.untilDate, entry.description, entry.contactName, entry.direction, entry.amount, entry.currency, entry.exchangeRate, entry.chfAmount, entry.familyMember, entry.category, entry.inflationPercent, entry.weekendShift, entry.notes,
     ])
     await rememberFamily(user.id, entry.familyMember)
+    await rememberCategory(user.id, entry.category)
     reply.code(201)
     return { id }
   })
@@ -189,10 +205,11 @@ export function registerBudget(app: FastifyInstance): void {
     const owned = await one('SELECT id FROM budget_entries WHERE id = ? AND user_id = ?', [id, user.id])
     if (!owned) throw new HttpError(404, 'Budget entry not found')
     const entry = readEntry(request.body as Record<string, unknown>)
-    await exec(`UPDATE budget_entries SET first_pay_date=?, frequency=?, occurrence_count=?, until_date=?, description=?, contact_name=?, direction=?, amount=?, currency=?, exchange_rate=?, chf_amount=?, family_member=?, category=?, inflation_percent=?, notes=? WHERE id=?`, [
-      entry.firstPayDate, entry.frequency, entry.occurrenceCount, entry.untilDate, entry.description, entry.contactName, entry.direction, entry.amount, entry.currency, entry.exchangeRate, entry.chfAmount, entry.familyMember, entry.category, entry.inflationPercent, entry.notes, id,
+    await exec(`UPDATE budget_entries SET first_pay_date=?, frequency=?, occurrence_count=?, until_date=?, description=?, contact_name=?, direction=?, amount=?, currency=?, exchange_rate=?, chf_amount=?, family_member=?, category=?, inflation_percent=?, weekend_shift=?, notes=? WHERE id=?`, [
+      entry.firstPayDate, entry.frequency, entry.occurrenceCount, entry.untilDate, entry.description, entry.contactName, entry.direction, entry.amount, entry.currency, entry.exchangeRate, entry.chfAmount, entry.familyMember, entry.category, entry.inflationPercent, entry.weekendShift, entry.notes, id,
     ])
     await rememberFamily(user.id, entry.familyMember)
+    await rememberCategory(user.id, entry.category)
     return { ok: true }
   })
 

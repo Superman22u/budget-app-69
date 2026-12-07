@@ -66,4 +66,8 @@ export async function migrate(): Promise<void> {
   for (const statement of statements) {
     await pool.query(statement)
   }
+  const [columns] = await pool.query("SHOW COLUMNS FROM budget_entries LIKE 'weekend_shift'")
+  if (!(columns as unknown[]).length) {
+    await pool.query("ALTER TABLE budget_entries ADD COLUMN weekend_shift VARCHAR(10) NOT NULL DEFAULT 'keep' AFTER inflation_percent")
+  }
 }

@@ -1,14 +1,27 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Banner, useBusy, useUser } from '../ui'
+import { sortBy } from '../sort'
+import { Banner, SortLink, useBusy, useColumnSort, useUser } from '../ui'
 
 type Account = { id: string; firstName: string; lastName: string; email: string; role: string; createdAt: string }
+type NewAccount = { firstName: string; lastName: string; email: string; role: string; password: string }
+
+const emptyAccount: NewAccount = { firstName: '', lastName: '', email: '', role: 'user', password: '' }
+
+function generatedPassword(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
+  let password = ''
+  for (let index = 0; index < 14; index++) password += alphabet[Math.floor(Math.random() * alphabet.length)]
+  return password
+}
 
 export function AdminPage() {
   const me = useUser()
   const [users, setUsers] = useState<Account[]>([])
   const [drafts, setDrafts] = useState<Record<string, Account & { password: string }>>({})
+  const [fresh, setFresh] = useState<NewAccount>(emptyAccount)
   const { error, note, setNote, run } = useBusy()
+  const userSort = useColumnSort('lastName', 'asc')
 
   function load() {
     return api<{ users: Account[] }>('/api/admin/users').then((data) => {
@@ -23,8 +36,46 @@ export function AdminPage() {
     <div className="page">
       <h1>Users</h1>
       <Banner error={error} note={note} />
-      <p className="muted">Set a new password here when someone forgets theirs and email is not available. Tell them the password you enter. Deleting a user also deletes their budget and transactions.</p>
-      {users.map((user) => {
+      <p className="muted">Add a person here, then send them the password. They can sign in with their first name or their email. Set a new password when someone forgets theirs. Deleting a user also deletes their budget and transactions.</p>
+      <form className="card stack" onSubmit={(event) => {
+        event.preventDefault()
+        run(async () => {
+          const created = await api<{ firstName: string; email: string; sharedFirstName: boolean }>('/api/admin/users', { method: 'POST', body: JSON.stringify(fresh) })
+          const password = fresh.password
+          setFresh(emptyAccount)
+          setNote(created.sharedFirstName
+            ? `Added ${created.firstName}. Password: ${password}. This first name is already used, so they must sign in with ${created.email}.`
+            : `Added ${created.firstName}. Password: ${password}. They can sign in with ${created.firstName} or ${created.email}.`)
+          await load()
+        })
+      }}>
+        <h2>Add a person</h2>
+        <div className="grid-2">
+          <label className="field">First name<input value={fresh.firstName} onChange={(event) => setFresh({ ...fresh, firstName: event.target.value })} required /></label>
+          <label className="field">Last name<input value={fresh.lastName} onChange={(event) => setFresh({ ...fresh, lastName: event.target.value })} required /></label>
+          <label className="field">Email<input type="email" value={fresh.email} onChange={(event) => setFresh({ ...fresh, email: event.target.value })} required /></label>
+          <label className="field">Role
+            <select value={fresh.role} onChange={(event) => setFresh({ ...fresh, role: event.target.value })}>
+              <option value="user">User</option>
+              <option value="admin">Administrator</option>
+            </select>
+          </label>
+          <label className="field">Password<input value={fresh.password} onChange={(event) => setFresh({ ...fresh, password: event.target.value })} required minLength={8} /></label>
+        </div>
+        <div className="row">
+          <button className="btn" type="submit">Add user</button>
+          <button className="btn secondary" type="button" onClick={() => setFresh({ ...fresh, password: generatedPassword() })}>Generate password</button>
+        </div>
+      </form>
+      {!!users.length && (
+        <div className="sort-row">
+          <SortLink label="First name" column="firstName" {...userSort} />
+          <SortLink label="Last name" column="lastName" {...userSort} />
+          <SortLink label="Email" column="email" {...userSort} />
+          <SortLink label="Role" column="role" {...userSort} />
+        </div>
+      )}
+      {sortBy(users, (user) => user[userSort.sort as keyof Account] || '', userSort.dir).map((user) => {
         const draft = drafts[user.id]
         if (!draft) return null
         return (
@@ -50,12 +101,7 @@ export function AdminPage() {
             </div>
             <div className="row">
               <button className="btn" type="submit">Save</button>
-              <button className="btn secondary" type="button" onClick={() => {
-                const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
-                let password = ''
-                for (let index = 0; index < 14; index++) password += alphabet[Math.floor(Math.random() * alphabet.length)]
-                setDrafts({ ...drafts, [user.id]: { ...draft, password } })
-              }}>Generate password</button>
+              <button className="btn secondary" type="button" onClick={() => setDrafts({ ...drafts, [user.id]: { ...draft, password: generatedPassword() } })}>Generate password</button>
               {user.id !== me.id && <button className="btn danger" type="button" onClick={() => run(async () => { if (!confirm(`Delete ${user.email}?`)) return; await api(`/api/admin/users/${user.id}`, { method: 'DELETE' }); await load() })}>Delete</button>}
             </div>
           </form>

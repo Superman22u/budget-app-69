@@ -24,7 +24,7 @@ export function LoginPage() {
         <h1>Sign in</h1>
         <p className="muted">Budget, bank and card movements, healthcare refunds, and receipts. One place for the household.</p>
         <Banner error={error} />
-        <label className="field">Email<input value={email} onChange={(event) => setEmail(event.target.value)} type="email" autoComplete="username" required /></label>
+        <label className="field">Email or first name<input value={email} onChange={(event) => setEmail(event.target.value)} type="text" autoComplete="username" required /></label>
         <label className="field">Password<input value={password} onChange={(event) => setPassword(event.target.value)} type="password" autoComplete="current-password" required /></label>
         <button className="btn" type="submit">Sign in</button>
         <div className="links"><Link to="/register">Create an account</Link><Link to="/forgot">Forgot password</Link></div>

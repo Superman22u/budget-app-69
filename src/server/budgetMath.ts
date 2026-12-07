@@ -1,5 +1,6 @@
-export type Frequency = 'once' | 'weekly' | 'biweekly' | 'monthly' | 'quarterly' | 'yearly'
+export type Frequency = 'once' | 'weekly' | 'biweekly' | 'monthly' | 'quarterly' | 'semiannual' | 'yearly'
 export type Direction = 'expense' | 'income'
+export type WeekendShift = 'keep' | 'before' | 'after'
 
 export type BudgetEntry = {
   id: string
@@ -18,6 +19,7 @@ export type BudgetEntry = {
   category: string | null
   inflationPercent: number
   notes: string | null
+  weekendShift: WeekendShift
 }
 
 export type PlanLineDraft = {
@@ -34,7 +36,7 @@ export type PlanLineDraft = {
   category: string | null
 }
 
-const FREQUENCIES = new Set<Frequency>(['once', 'weekly', 'biweekly', 'monthly', 'quarterly', 'yearly'])
+const FREQUENCIES = new Set<Frequency>(['once', 'weekly', 'biweekly', 'monthly', 'quarterly', 'semiannual', 'yearly'])
 
 export function isFrequency(value: string): value is Frequency {
   return FREQUENCIES.has(value as Frequency)
@@ -50,6 +52,14 @@ export function addDays(date: string, days: number): string {
   return next.toISOString().slice(0, 10)
 }
 
+export function shiftWeekend(date: string, shift: WeekendShift): string {
+  if (shift === 'keep') return date
+  const day = new Date(`${date}T00:00:00Z`).getUTCDay()
+  if (day === 6) return addDays(date, shift === 'before' ? -1 : 2)
+  if (day === 0) return addDays(date, shift === 'before' ? -2 : 1)
+  return date
+}
+
 export function addFrequency(date: string, frequency: Frequency): string {
   const next = new Date(`${date}T00:00:00Z`)
   const day = next.getUTCDate()
@@ -58,6 +68,7 @@ export function addFrequency(date: string, frequency: Frequency): string {
   else if (frequency === 'biweekly') next.setUTCDate(day + 14)
   else if (frequency === 'monthly') moveMonth(next, day, 1)
   else if (frequency === 'quarterly') moveMonth(next, day, 3)
+  else if (frequency === 'semiannual') moveMonth(next, day, 6)
   else if (frequency === 'yearly') moveMonth(next, day, 12)
   return next.toISOString().slice(0, 10)
 }
@@ -84,20 +95,23 @@ export function round2(value: number): number {
 
 export function expandEntry(entry: BudgetEntry, windowStart: string, windowEnd: string): PlanLineDraft[] {
   const lines: PlanLineDraft[] = []
+  const shift = entry.frequency === 'once' ? 'keep' : (entry.weekendShift || 'keep')
   let due = entry.firstPayDate
   let count = 0
+  const horizon = addDays(windowEnd, 2)
   while (count < 4000) {
     if (entry.occurrenceCount != null && count >= entry.occurrenceCount) break
     if (entry.untilDate && due > entry.untilDate) break
-    if (due >= windowEnd) break
-    if (due >= windowStart) {
+    if (due >= horizon) break
+    const scheduled = shiftWeekend(due, shift)
+    if (scheduled >= windowStart && scheduled < windowEnd) {
       const factor = Math.pow(1 + (Number(entry.inflationPercent) || 0) / 100, fullYears(entry.firstPayDate, due))
       const magnitude = round2(Number(entry.amount) * factor)
       const chfMagnitude = round2((entry.currency === 'CHF' ? magnitude : Number(entry.chfAmount) * factor))
       const sign = entry.direction === 'expense' ? -1 : 1
       lines.push({
         budgetEntryId: entry.id,
-        dueDate: due,
+        dueDate: scheduled,
         description: entry.description,
         contactName: entry.contactName,
         direction: entry.direction,
@@ -118,18 +132,18 @@ export function expandEntry(entry: BudgetEntry, windowStart: string, windowEnd: 
   return lines
 }
 
-export function frequencyLabel(entry: Pick<BudgetEntry, 'frequency' | 'occurrenceCount' | 'untilDate'>): string {
+export function frequencyLabel(entry: Pick<BudgetEntry, 'frequency' | 'occurrenceCount' | 'untilDate' | 'weekendShift'>): string {
   const name: Record<Frequency, string> = {
     once: 'Once',
     weekly: 'Weekly',
     biweekly: 'Every 2 weeks',
     monthly: 'Monthly',
     quarterly: 'Quarterly',
+    semiannual: 'Every 6 months',
     yearly: 'Yearly',
   }
   const base = name[entry.frequency]
-  if (entry.occurrenceCount) return `${base} · ${entry.occurrenceCount} times`
-  if (entry.untilDate) return `${base} · until ${entry.untilDate}`
-  if (entry.frequency === 'once') return base
-  return `${base} · ongoing`
+  const span = entry.occurrenceCount ? `${base} · ${entry.occurrenceCount} times` : entry.untilDate ? `${base} · until ${entry.untilDate}` : entry.frequency === 'once' ? base : `${base} · ongoing`
+  if (entry.frequency === 'once' || (entry.weekendShift !== 'before' && entry.weekendShift !== 'after')) return span
+  return `${span} · ${entry.weekendShift === 'before' ? 'weekday before a weekend' : 'weekday after a weekend'}`
 }

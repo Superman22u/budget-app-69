@@ -45,17 +45,12 @@ To send password-reset email, set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_P
 
 ## Develop on this computer
 
-The app expects MariaDB. A private database for this project can listen on port 3307 so it does not use any other MariaDB already installed. `DATABASE_URL` in `.env` points there.
+The app expects MariaDB. A private database for this project listens on port 3307 so it does not use any other MariaDB already installed. `npm run dev` reads `.env.local` for that address and leaves `.env` for the Pi.
 
 ```sh
 npm install
+npm run db
 npm run dev
 ```
 
-The site is at http://localhost:5173 and the API at port 3001. `npm run check` reads the sample files in `resources` and checks that the importers recognise them.
-
-On this Windows machine a private MariaDB already lives in `.localdb` and listens on port 3307 (user `budget`, password `budget-local`, database `budget`). Start it before `npm run dev`:
-
-```powershell
-& "C:\Program Files\MariaDB 12.2\bin\mariadbd.exe" --defaults-file=".localdb\my.ini" --port=3307 --bind-address=127.0.0.1
-```
+Leave `npm run db` running. It starts the private MariaDB in `.localdb` on port 3307 (user `budget`, password `budget-local`, database `budget`). In a second terminal, `npm run dev` starts the site at http://localhost:5173 and the API at port 3001. `npm run check` reads the sample files in `resources` and checks that the importers recognise them.

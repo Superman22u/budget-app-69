@@ -16,6 +16,8 @@ async function file(relative: string) {
 
 async function main(): Promise<void> {
   assert(addFrequency('2026-01-31', 'monthly') === '2026-02-28', 'month end clamp')
+  assert(addFrequency('2026-01-31', 'semiannual') === '2026-07-31', 'half year keeps the day')
+  assert(addFrequency('2026-08-31', 'semiannual') === '2027-02-28', 'half year clamps February')
   assert(fullYears('2026-03-01', '2027-02-28') === 0, 'year not reached')
   assert(fullYears('2026-03-01', '2027-03-01') === 1, 'anniversary')
   const lines = expandEntry({
@@ -35,6 +37,7 @@ async function main(): Promise<void> {
     category: 'Insurance',
     inflationPercent: 10,
     notes: null,
+    weekendShift: 'keep',
   }, '2026-01-01', '2029-01-01')
   assert(lines.length === 3, `expected 3 insurance lines, got ${lines.length}`)
   assert(lines[0].chfAmount === -100 && lines[1].chfAmount === -110 && lines[2].chfAmount === -121, `inflation ${lines.map((line) => line.chfAmount).join(',')}`)

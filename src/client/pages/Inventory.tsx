@@ -138,7 +138,7 @@ export function InventoryPage() {
 
   function toggle(column: string) {
     if (sort === column) setDir(dir === 'asc' ? 'desc' : 'asc')
-    else { setSort(column); setDir(column === 'description' || column === 'store' ? 'asc' : 'asc') }
+    else { setSort(column); setDir(column === 'purchased' || column === 'weight' || column === 'pricePerKg' ? 'desc' : 'asc') }
   }
 
   function set<K extends keyof Draft>(key: K, value: Draft[K]) {

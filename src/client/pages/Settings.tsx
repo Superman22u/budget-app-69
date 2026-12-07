@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, today } from '../api'
-import { Banner, useBusy } from '../ui'
+import { sortBy } from '../sort'
+import { Banner, SortLink, useBusy, useColumnSort } from '../ui'
 
 type Settings = {
   emailEnabled: boolean
@@ -18,10 +19,29 @@ export function SettingsPage() {
   const [category, setCategory] = useState('')
   const [kind, setKind] = useState('spending')
   const [name, setName] = useState('')
+  const [notice, setNotice] = useState<{ section: 'categories' | 'family'; message: string } | null>(null)
+  const noticeRef = useRef<HTMLDivElement>(null)
   const { error, note, setNote, run } = useBusy()
+  const rateSort = useColumnSort('asOf', 'desc')
+  const categorySort = useColumnSort('name', 'asc')
+  const familySort = useColumnSort('name', 'asc')
+  const ruleSort = useColumnSort('pattern', 'asc')
 
   function load() { return api<Settings>('/api/settings').then(setData) }
   useEffect(() => { load().catch((caught) => setNote(caught.message)) }, [])
+  useEffect(() => { noticeRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, [notice])
+
+  function remove(section: 'categories' | 'family', path: string) {
+    setNotice(null)
+    void run(async () => {
+      try {
+        await api(path, { method: 'DELETE' })
+        await load()
+      } catch (caught) {
+        setNotice({ section, message: caught instanceof Error ? caught.message : 'Something went wrong' })
+      }
+    })
+  }
 
   return (
     <div className="page">
@@ -37,31 +57,76 @@ export function SettingsPage() {
           <input type="date" value={asOf} onChange={(event) => setAsOf(event.target.value)} />
           <button className="btn" type="submit">Save rate</button>
         </form>
-        {data?.rates.map((row) => (
-          <div className="spread" key={row.id}><span>1 {row.currency} = {row.rateToChf} CHF · {String(row.asOf).slice(0, 10)}</span><button className="btn small danger" onClick={() => run(async () => { await api(`/api/rates/${row.id}`, { method: 'DELETE' }); await load() })}>Delete</button></div>
-        ))}
+        {!!data?.rates.length && (
+          <div className="sort-row">
+            <SortLink label="Currency" column="currency" {...rateSort} />
+            <SortLink label="Rate" column="rate" first="desc" {...rateSort} />
+            <SortLink label="Date" column="asOf" first="desc" {...rateSort} />
+          </div>
+        )}
+        <div className="stripes">
+          {sortBy(data?.rates || [], (row) => {
+            if (rateSort.sort === 'currency') return row.currency
+            if (rateSort.sort === 'rate') return Number(row.rateToChf)
+            return String(row.asOf)
+          }, rateSort.dir).map((row) => (
+            <div className="spread" key={row.id}><span>1 {row.currency} = {row.rateToChf} CHF · {String(row.asOf).slice(0, 10)}</span><button className="btn small danger" onClick={() => run(async () => { await api(`/api/rates/${row.id}`, { method: 'DELETE' }); await load() })}>Delete</button></div>
+          ))}
+        </div>
       </section>
       <section className="card stack">
         <h2>Categories</h2>
+        <p className="muted">A category stays while a budget entry, a saved list, or a transaction still uses it.</p>
+        {notice?.section === 'categories' && <div ref={noticeRef}><Banner error={notice.message} /></div>}
         <form className="row" onSubmit={(event) => { event.preventDefault(); run(async () => { await api('/api/categories', { method: 'POST', body: JSON.stringify({ name: category, kind }) }); setCategory(''); await load() }) }}>
           <input value={category} onChange={(event) => setCategory(event.target.value)} placeholder="New category" />
           <select value={kind} onChange={(event) => setKind(event.target.value)}><option value="spending">Spending</option><option value="budget">Budget</option></select>
           <button className="btn" type="submit">Add</button>
         </form>
-        {data?.categories.map((row) => <div className="spread" key={row.id}><span>{row.name} <span className="tag">{row.kind}</span></span><button className="btn small danger" onClick={() => run(async () => { await api(`/api/categories/${row.id}`, { method: 'DELETE' }); await load() })}>Delete</button></div>)}
+        {!!data?.categories.length && (
+          <div className="sort-row">
+            <SortLink label="Name" column="name" {...categorySort} />
+            <SortLink label="Kind" column="kind" {...categorySort} />
+          </div>
+        )}
+        <div className="stripes">
+          {sortBy(data?.categories || [], (row) => categorySort.sort === 'kind' ? row.kind : row.name, categorySort.dir).map((row) => <div className="spread" key={row.id}><span>{row.name} <span className="tag">{row.kind}</span></span><button className="btn small danger" onClick={() => remove('categories', `/api/categories/${row.id}`)}>Delete</button></div>)}
+        </div>
       </section>
       <section className="card stack">
         <h2>Family</h2>
+        <p className="muted">A name stays while a budget entry or a saved list still uses it.</p>
+        {notice?.section === 'family' && <div ref={noticeRef}><Banner error={notice.message} /></div>}
         <form className="row" onSubmit={(event) => { event.preventDefault(); run(async () => { await api('/api/family', { method: 'POST', body: JSON.stringify({ name }) }); setName(''); await load() }) }}>
           <input value={name} onChange={(event) => setName(event.target.value)} placeholder="Name" />
           <button className="btn" type="submit">Add</button>
         </form>
-        {data?.family.map((row) => <div className="spread" key={row.id}><span>{row.name}</span><button className="btn small danger" onClick={() => run(async () => { await api(`/api/family/${row.id}`, { method: 'DELETE' }); await load() })}>Delete</button></div>)}
+        {!!data?.family.length && (
+          <div className="sort-row">
+            <SortLink label="Name" column="name" {...familySort} />
+          </div>
+        )}
+        <div className="stripes">
+          {sortBy(data?.family || [], (row) => row.name, familySort.dir).map((row) => <div className="spread" key={row.id}><span>{row.name}</span><button className="btn small danger" onClick={() => remove('family', `/api/family/${row.id}`)}>Delete</button></div>)}
+        </div>
       </section>
       <section className="card stack">
         <h2>Category rules</h2>
         <p className="muted">If a description contains the pattern, that category is suggested on import.</p>
-        {data?.rules.map((row) => <div className="spread" key={row.id}><span>{row.pattern} → {row.category}</span><button className="btn small danger" onClick={() => run(async () => { await api(`/api/rules/${row.id}`, { method: 'DELETE' }); await load() })}>Delete</button></div>)}
+        {!!data?.rules.length && (
+          <div className="sort-row">
+            <SortLink label="Pattern" column="pattern" {...ruleSort} />
+            <SortLink label="Category" column="category" {...ruleSort} />
+            <SortLink label="Priority" column="priority" first="desc" {...ruleSort} />
+          </div>
+        )}
+        <div className="stripes">
+          {sortBy(data?.rules || [], (row) => {
+            if (ruleSort.sort === 'category') return row.category
+            if (ruleSort.sort === 'priority') return Number(row.priority)
+            return row.pattern
+          }, ruleSort.dir).map((row) => <div className="spread" key={row.id}><span>{row.pattern} → {row.category}</span><button className="btn small danger" onClick={() => run(async () => { await api(`/api/rules/${row.id}`, { method: 'DELETE' }); await load() })}>Delete</button></div>)}
+        </div>
       </section>
     </div>
   )
