@@ -8,7 +8,7 @@ type Dashboard = {
   monthSpent: number
   monthReceived: number
   uncategorized: number
-  recent: { id: string; bookingDate: string; description: string; provider: string; currency: string; amount: number; chfAmount: number | null; category: string | null }[]
+  recent: { id: string; bookingDate: string; description: string; provider: string; currency: string; amount: number; chfAmount: number | null; category: string | null; hidden?: number | boolean }[]
   upcoming: { dueDate: string; description: string; chfAmount: number; currency: string; amount: number }[]
 }
 
@@ -68,7 +68,7 @@ export function HomePage() {
             return row.bookingDate
           }).map((row) => (
             <div className="spread" key={row.id}>
-              <span>{row.bookingDate} · {row.provider}<br /><span className="muted">{row.description}</span></span>
+              <span>{row.bookingDate} · {row.provider}{Number(row.hidden) === 1 ? <span className="tag warn">Hidden</span> : null}<br /><span className="muted">{row.description}</span></span>
               <strong className={row.amount < 0 ? 'debit' : 'credit'}>{row.currency === 'CHF' ? money(row.amount) : money(row.chfAmount)}</strong>
             </div>
           ))}

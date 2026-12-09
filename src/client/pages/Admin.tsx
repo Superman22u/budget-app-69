@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api } from '../api'
 import { applySort } from '../sort'
 import { Banner, SortLink, useBusy, useColumnSort, useUser } from '../ui'
@@ -36,7 +37,8 @@ export function AdminPage() {
     <div className="page">
       <h1>Users</h1>
       <Banner error={error} note={note} />
-      <p className="muted">Add a person here, then send them the password. They can sign in with their first name or their email. Set a new password when someone forgets theirs. Deleting a user also deletes their budget and transactions.</p>
+      <p className="muted">Add a person here, then send them the password. They can sign in with their first name or their email. Set a new password when someone forgets theirs. Deleting a person removes their sign-in. The budgets stay, including the entries and transactions in them.</p>
+      <p><Link to="/choose">Choose who can open each budget</Link></p>
       <form className="card stack" onSubmit={(event) => {
         event.preventDefault()
         run(async () => {

@@ -1,10 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import { NavLink, Navigate, Outlet, Route, Routes } from 'react-router-dom'
+import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
+import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import { api, type User } from './api'
 import { AdminPage } from './pages/Admin'
 import { AnalysisPage } from './pages/Analysis'
 import { ForgotPage, LoginPage, RegisterPage, ResetPage } from './pages/AuthPages'
 import { BudgetPage } from './pages/Budget'
+import { ChoosePage } from './pages/Choose'
 import { HealthcarePage } from './pages/Healthcare'
 import { InventoryPage } from './pages/Inventory'
 import { HomePage } from './pages/Home'
@@ -22,6 +23,7 @@ export function App() {
       <Route path="/forgot" element={<ForgotPage />} />
       <Route path="/reset" element={<ResetPage />} />
       <Route element={<Gate />}>
+        <Route path="/choose" element={<ChoosePage />} />
         <Route path="/" element={<HomePage />} />
         <Route path="/budget" element={<BudgetPage />} />
         <Route path="/budget/plans/:id" element={<PlanPage />} />
@@ -40,16 +42,79 @@ export function App() {
 }
 
 function Gate() {
+  const location = useLocation()
   const [user, setUser] = useState<User | null | undefined>(undefined)
   useEffect(() => {
     api<User>('/api/auth/me').then(setUser).catch(() => setUser(null))
   }, [])
   if (user === undefined) return <p className="muted auth-wrap">Loading…</p>
   if (!user) return <Navigate to="/login" replace />
+  if (location.pathname === '/choose') return <Outlet context={user} />
+  if (!user.budget) return <Navigate to="/choose" replace />
   return <Layout user={user} onLogout={() => { api('/api/auth/logout', { method: 'POST' }).finally(() => setUser(null)) }} />
 }
 
+const budgetSections = [
+  ['budget-create', 'Create the budget list'],
+  ['budget-entries', 'Entries'],
+  ['budget-sets', 'Budget sets'],
+  ['budget-lists', 'Saved lists'],
+] as const
+
+function BudgetLinks({ here, onPlan, hash }: { here: boolean; onPlan: boolean; hash: string }) {
+  return (
+    <div className="subnav">
+      {budgetSections.map(([id, label]) => (
+        <Link key={id} to={here ? `#${id}` : `/budget#${id}`} className={here && hash === `#${id}` ? 'active' : undefined}>{label}</Link>
+      ))}
+      {onPlan && (
+        <>
+          <Link to="#plan-balance" className={hash === '#plan-balance' ? 'active' : undefined}>Balance over time</Link>
+          <Link to="#plan-lines" className={hash === '#plan-lines' ? 'active' : undefined}>The list</Link>
+        </>
+      )}
+    </div>
+  )
+}
+
 function Layout({ user, onLogout }: { user: User; onLogout: () => void }) {
+  const location = useLocation()
+  const budgetOpen = location.pathname === '/budget' || location.pathname.startsWith('/budget/')
+  useLayoutEffect(() => {
+    const content = document.querySelector<HTMLElement>('.content')
+    if (!content) return
+    const selector = '.page > h1:first-child, .page > .spread:first-child, .page > a:first-child + h1'
+    let frame = 0
+    const measure = () => {
+      const head = content.querySelector<HTMLElement>(selector)
+      if (!head) {
+        content.style.setProperty('--pinned-top', '0px')
+        return
+      }
+      const top = Number.parseFloat(getComputedStyle(head).top) || 0
+      content.style.setProperty('--pinned-top', `${Math.round(top + head.offsetHeight)}px`)
+    }
+    const schedule = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(measure)
+    }
+    schedule()
+    const observer = new ResizeObserver(schedule)
+    observer.observe(content)
+    const head = content.querySelector(selector)
+    if (head) observer.observe(head)
+    const mutation = new MutationObserver(() => {
+      const next = content.querySelector(selector)
+      if (next) observer.observe(next)
+      schedule()
+    })
+    mutation.observe(content, { childList: true, subtree: true })
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+      mutation.disconnect()
+    }
+  }, [location.pathname])
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -57,6 +122,7 @@ function Layout({ user, onLogout }: { user: User; onLogout: () => void }) {
         <nav>
           <Item to="/">Overview</Item>
           <Item to="/budget">Budget</Item>
+          {budgetOpen && <BudgetLinks here={location.pathname === '/budget'} onPlan={location.pathname.startsWith('/budget/plans/')} hash={location.hash} />}
           <Item to="/transactions">Transactions</Item>
           <Item to="/healthcare">Healthcare</Item>
           <Item to="/inventory">Inventory</Item>
@@ -66,13 +132,16 @@ function Layout({ user, onLogout }: { user: User; onLogout: () => void }) {
           {user.role === 'admin' && <Item to="/admin">Users</Item>}
         </nav>
         <div className="who">
+          <div className="budget-open">{user.budget?.name}</div>
           {user.firstName} {user.lastName}
+          <NavLink to="/choose">Switch budget</NavLink>
           <button className="btn secondary" onClick={onLogout}>Sign out</button>
         </div>
       </aside>
       <main className="content">
         <div className="topbar">
-          <strong>Budget</strong>
+          <strong>{user.budget?.name || 'Budget'}</strong>
+          <NavLink to="/choose">Switch</NavLink>
           <button className="btn ghost" onClick={onLogout}>Sign out</button>
         </div>
         <Outlet context={user} />

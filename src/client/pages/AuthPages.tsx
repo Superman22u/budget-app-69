@@ -13,7 +13,7 @@ export function LoginPage() {
     setError('')
     try {
       await api<User>('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) })
-      navigate('/')
+      navigate('/choose')
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Sign-in failed')
     }
@@ -44,7 +44,7 @@ export function RegisterPage() {
         setError('')
         try {
           await api('/api/auth/register', { method: 'POST', body: JSON.stringify(form) })
-          navigate('/')
+          navigate('/choose')
         } catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not register') }
       })}>
         <h1>Register</h1>

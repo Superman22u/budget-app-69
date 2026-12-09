@@ -105,17 +105,17 @@ export function suggestCategory(text: string, rules: { pattern: string; category
   return best?.category ?? null
 }
 
-export async function seedUserDefaults(userId: string): Promise<void> {
+export async function seedBudgetDefaults(budgetId: string): Promise<void> {
   for (const name of SPENDING_CATEGORIES) {
-    await exec('INSERT IGNORE INTO categories (id, user_id, name, kind) VALUES (?, ?, ?, ?)', [randomUUID(), userId, name, 'spending'])
+    await exec('INSERT IGNORE INTO categories (id, budget_id, name, kind) VALUES (?, ?, ?, ?)', [randomUUID(), budgetId, name, 'spending'])
   }
   for (const name of BUDGET_CATEGORIES) {
-    await exec('INSERT IGNORE INTO categories (id, user_id, name, kind) VALUES (?, ?, ?, ?)', [randomUUID(), userId, name, 'budget'])
+    await exec('INSERT IGNORE INTO categories (id, budget_id, name, kind) VALUES (?, ?, ?, ?)', [randomUUID(), budgetId, name, 'budget'])
   }
   for (const [pattern, category, priority] of RULES) {
     await exec(
-      'INSERT IGNORE INTO category_rules (id, user_id, pattern, category, priority) VALUES (?, ?, ?, ?, ?)',
-      [randomUUID(), userId, pattern, category, priority],
+      'INSERT IGNORE INTO category_rules (id, budget_id, pattern, category, priority) VALUES (?, ?, ?, ?, ?)',
+      [randomUUID(), budgetId, pattern, category, priority],
     )
   }
 }
@@ -134,7 +134,9 @@ export async function seedAdmin(): Promise<void> {
     'INSERT INTO users (id, first_name, last_name, email, password_hash, role) VALUES (?, ?, ?, ?, ?, ?)',
     [id, 'Ren', 'Unternährer', email, hash, 'admin'],
   )
-  await seedUserDefaults(id)
+  const budgetId = randomUUID()
+  await exec('INSERT INTO budgets (id, name) VALUES (?, ?)', [budgetId, 'Ren Unternährer'])
+  await seedBudgetDefaults(budgetId)
   await mkdir(path.resolve('data'), { recursive: true })
   await writeFile(
     path.resolve('data/admin-password.txt'),

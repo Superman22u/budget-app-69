@@ -8,7 +8,7 @@ export function useUser(): User {
 }
 
 export function Banner({ error, note }: { error?: string; note?: string }) {
-  if (error) return <div className="banner error">{error}</div>
+  if (error) return <div className="banner error" role="alert">{error}</div>
   if (note) return <div className="banner ok">{note}</div>
   return null
 }

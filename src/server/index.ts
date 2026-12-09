@@ -11,6 +11,7 @@ import { HttpError } from './http.ts'
 import { seedAdmin } from './seed.ts'
 import { registerAuth } from './routes/auth.ts'
 import { registerBudget } from './routes/budget.ts'
+import { registerBudgets } from './routes/budgets.ts'
 import { registerTransactions } from './routes/transactions.ts'
 import { backfillInventory } from './inventory.ts'
 import { registerInventory } from './routes/inventory.ts'
@@ -37,6 +38,7 @@ app.setErrorHandler((error, request, reply) => {
 app.get('/api/health', async () => ({ ok: true }))
 registerAuth(app)
 registerBudget(app)
+registerBudgets(app)
 registerTransactions(app)
 registerHealthcare(app)
 registerReceipts(app)

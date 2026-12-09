@@ -26,7 +26,7 @@ export async function stockReceiptItem(userId: string, item: StockSource): Promi
   if (receiptItem && !receiptItem.stocked) return
   const perKg = pricePerKg(item.weight, item.lineTotal)
   await exec(`INSERT IGNORE INTO inventory_items (
-      id, user_id, receipt_item_id, description, store_name, store_chain, purchased_at,
+      id, budget_id, receipt_item_id, description, store_name, store_chain, purchased_at,
       quantity, weight, unit_price, price_per_kg, line_total, currency, expiry_date
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
     randomUUID(), userId, item.id, item.description.slice(0, 300), item.storeName, item.storeChain, item.purchasedAt,
@@ -47,10 +47,10 @@ export async function stockReceiptItem(userId: string, item: StockSource): Promi
 
 export async function backfillInventory(): Promise<void> {
   await exec(`INSERT INTO inventory_items (
-      id, user_id, receipt_item_id, description, store_name, store_chain, purchased_at,
+      id, budget_id, receipt_item_id, description, store_name, store_chain, purchased_at,
       quantity, weight, unit_price, price_per_kg, line_total, currency, expiry_date
     )
-    SELECT UUID(), r.user_id, i.id, i.description, r.store_name, r.store_chain, r.purchased_at,
+    SELECT UUID(), r.budget_id, i.id, i.description, r.store_name, r.store_chain, r.purchased_at,
       i.quantity, i.weight, i.unit_price,
       CASE WHEN i.weight > 0 AND i.line_total IS NOT NULL THEN ROUND(i.line_total / i.weight, 2) ELSE NULL END,
       i.line_total, r.currency, i.expiry_date

@@ -40,6 +40,7 @@ async function main(): Promise<void> {
     inflationPercent: 10,
     notes: null,
     weekendShift: 'keep',
+    paidWith: null,
   }, '2026-01-01', '2029-01-01')
   assert(lines.length === 3, `expected 3 insurance lines, got ${lines.length}`)
   assert(lines[0].chfAmount === -100 && lines[1].chfAmount === -110 && lines[2].chfAmount === -121, `inflation ${lines.map((line) => line.chfAmount).join(',')}`)

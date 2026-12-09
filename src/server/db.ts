@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { createPool, type Pool, type PoolConnection, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -81,5 +82,101 @@ export async function migrate(): Promise<void> {
   const [setLink] = await pool.query("SELECT CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'budget_entries' AND CONSTRAINT_NAME = 'fk_budget_set_entry'")
   if (!(setLink as unknown[]).length) {
     await pool.query('ALTER TABLE budget_entries ADD CONSTRAINT fk_budget_set_entry FOREIGN KEY (set_entry_id) REFERENCES budget_set_entries(id) ON DELETE SET NULL')
+  }
+  const [hidden] = await pool.query("SHOW COLUMNS FROM transactions LIKE 'hidden'")
+  if (!(hidden as unknown[]).length) {
+    await pool.query('ALTER TABLE transactions ADD COLUMN hidden TINYINT NOT NULL DEFAULT 0 AFTER category')
+  }
+  if (!(await columnExists('budget_plan_lines', 'adjusted_amount'))) {
+    await pool.query('ALTER TABLE budget_plan_lines ADD COLUMN adjusted_amount DECIMAL(14,2) NULL AFTER chf_amount')
+  }
+  for (const table of ['budget_entries', 'budget_set_entries', 'budget_plan_lines']) {
+    if (!(await columnExists(table, 'paid_with'))) {
+      await pool.query(`ALTER TABLE \`${table}\` ADD COLUMN paid_with VARCHAR(40) NULL`)
+    }
+  }
+  await moveRowsOntoBudgets()
+}
+
+async function columnExists(table: string, column: string): Promise<boolean> {
+  const [rows] = await pool.query(`SHOW COLUMNS FROM \`${table}\` LIKE ?`, [column])
+  return (rows as unknown[]).length > 0
+}
+
+async function moveRowsOntoBudgets(): Promise<void> {
+  if (!(await columnExists('budget_entries', 'user_id'))) return
+  const tables = [
+    'categories', 'category_rules', 'family_members', 'exchange_rates', 'budget_entries', 'budget_sets', 'budget_active_sets',
+    'budget_plans', 'import_batches', 'transactions', 'healthcare_documents', 'receipts', 'inventory_items',
+  ]
+  const userIds = new Set<string>()
+  for (const table of tables) {
+    if (!(await columnExists(table, 'user_id'))) continue
+    const [rows] = await pool.query(`SELECT DISTINCT user_id AS id FROM \`${table}\` WHERE user_id IS NOT NULL`)
+    for (const row of rows as { id: string }[]) userIds.add(row.id)
+  }
+  const [named] = await pool.query('SELECT LOWER(name) AS name FROM budgets')
+  const used = new Set((named as { name: string }[]).map((row) => row.name))
+  const [people] = userIds.size
+    ? await pool.query(`SELECT id, first_name, last_name, role FROM users WHERE id IN (${[...userIds].map(() => '?').join(',')})`, [...userIds])
+    : [[]]
+  const owners = new Map<string, string>()
+  for (const person of people as { id: string; first_name: string; last_name: string; role: string }[]) {
+    const base = `${person.first_name} ${person.last_name}`.trim().slice(0, 200) || 'Budget'
+    let name = base
+    let n = 2
+    while (used.has(name.toLowerCase())) {
+      const suffix = ` ${n++}`
+      name = `${base.slice(0, 200 - suffix.length)}${suffix}`
+    }
+    used.add(name.toLowerCase())
+    const budgetId = randomUUID()
+    owners.set(person.id, budgetId)
+    await pool.query('INSERT INTO budgets (id, name) VALUES (?, ?)', [budgetId, name])
+    await pool.query('INSERT IGNORE INTO budget_access (budget_id, user_id) VALUES (?, ?)', [budgetId, person.id])
+  }
+  const followUp: Record<string, string> = {
+    categories: 'ADD UNIQUE KEY uq_category (budget_id, kind, name), ADD CONSTRAINT fk_category_budget FOREIGN KEY (budget_id) REFERENCES budgets(id) ON DELETE CASCADE',
+    category_rules: 'ADD UNIQUE KEY uq_rule (budget_id, pattern), ADD CONSTRAINT fk_rule_budget FOREIGN KEY (budget_id) REFERENCES budgets(id) ON DELETE CASCADE',
+    family_members: 'ADD UNIQUE KEY uq_family (budget_id, name), ADD CONSTRAINT fk_family_budget FOREIGN KEY (budget_id) REFERENCES budgets(id) ON DELETE CASCADE',
+    exchange_rates: 'ADD UNIQUE KEY uq_rate (budget_id, currency, as_of), ADD CONSTRAINT fk_rate_budget FOREIGN KEY (budget_id) REFERENCES budgets(id) ON DELETE CASCADE',
+    budget_entries: 'ADD KEY idx_budget_owner (budget_id, first_pay_date), ADD CONSTRAINT fk_budget_owner FOREIGN KEY (budget_id) REFERENCES budgets(id) ON DELETE CASCADE',
+    budget_sets: 'ADD UNIQUE KEY uq_budget_set_name (budget_id, name), ADD KEY idx_budget_set_owner (budget_id, created_at), ADD CONSTRAINT fk_budget_set_owner FOREIGN KEY (budget_id) REFERENCES budgets(id) ON DELETE CASCADE',
+    budget_plans: 'ADD KEY idx_plan_owner (budget_id, created_at), ADD CONSTRAINT fk_plan_owner FOREIGN KEY (budget_id) REFERENCES budgets(id) ON DELETE CASCADE',
+    import_batches: 'ADD KEY idx_batch_owner (budget_id, created_at), ADD CONSTRAINT fk_batch_owner FOREIGN KEY (budget_id) REFERENCES budgets(id) ON DELETE CASCADE',
+    transactions: 'ADD UNIQUE KEY uq_tx_ext (budget_id, provider, external_id), ADD KEY idx_tx_date (budget_id, booking_date), ADD KEY idx_tx_dedupe (budget_id, provider, booking_date, amount, currency), ADD CONSTRAINT fk_tx_owner FOREIGN KEY (budget_id) REFERENCES budgets(id) ON DELETE CASCADE',
+    healthcare_documents: 'ADD KEY idx_health_owner (budget_id, document_date), ADD CONSTRAINT fk_health_owner FOREIGN KEY (budget_id) REFERENCES budgets(id) ON DELETE CASCADE',
+    receipts: 'ADD KEY idx_receipt_owner (budget_id, purchased_at), ADD CONSTRAINT fk_receipt_owner FOREIGN KEY (budget_id) REFERENCES budgets(id) ON DELETE CASCADE',
+    inventory_items: 'ADD KEY idx_inventory_owner (budget_id, consumed_at, expiry_date), ADD CONSTRAINT fk_inventory_owner FOREIGN KEY (budget_id) REFERENCES budgets(id) ON DELETE CASCADE',
+  }
+  for (const table of tables) {
+    if (!(await columnExists(table, 'user_id'))) continue
+    if (!(await columnExists(table, 'budget_id'))) {
+      await pool.query(`ALTER TABLE \`${table}\` ADD COLUMN budget_id CHAR(36) NULL`)
+    }
+    for (const [userId, budgetId] of owners) {
+      await pool.query(`UPDATE \`${table}\` SET budget_id = ? WHERE user_id = ? AND budget_id IS NULL`, [budgetId, userId])
+    }
+    const [links] = await pool.query(
+      `SELECT CONSTRAINT_NAME AS name FROM information_schema.KEY_COLUMN_USAGE
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'user_id' AND REFERENCED_TABLE_NAME = 'users'`,
+      [table],
+    )
+    for (const link of links as { name: string }[]) {
+      await pool.query(`ALTER TABLE \`${table}\` DROP FOREIGN KEY \`${link.name}\``)
+    }
+    const [indexes] = await pool.query(`SHOW INDEX FROM \`${table}\` WHERE Column_name = 'user_id'`)
+    const names = [...new Set((indexes as { Key_name: string }[]).map((row) => row.Key_name).filter((name) => name !== 'PRIMARY'))]
+    for (const name of names) await pool.query(`ALTER TABLE \`${table}\` DROP INDEX \`${name}\``)
+    const primaryOnUser = (indexes as { Key_name: string }[]).some((row) => row.Key_name === 'PRIMARY')
+    if (primaryOnUser) await pool.query(`ALTER TABLE \`${table}\` DROP PRIMARY KEY`)
+    await pool.query(`ALTER TABLE \`${table}\` DROP COLUMN user_id`)
+    await pool.query(`DELETE FROM \`${table}\` WHERE budget_id IS NULL`)
+    await pool.query(`ALTER TABLE \`${table}\` MODIFY budget_id CHAR(36) NOT NULL`)
+    if (table === 'budget_active_sets') {
+      await pool.query('ALTER TABLE budget_active_sets ADD PRIMARY KEY (budget_id), ADD CONSTRAINT fk_active_set_budget FOREIGN KEY (budget_id) REFERENCES budgets(id) ON DELETE CASCADE')
+    } else if (followUp[table]) {
+      await pool.query(`ALTER TABLE \`${table}\` ${followUp[table]}`)
+    }
   }
 }

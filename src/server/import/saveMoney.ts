@@ -33,8 +33,8 @@ function applyRate(tx: ParsedTx, rates: Rate[]): ParsedTx {
 }
 
 export async function saveTransactions(userId: string, fileName: string, parsed: ParsedTx[]): Promise<{ imported: number; skipped: number; missingChf: number; batchId: string }> {
-  const rules = await many<Rule>('SELECT pattern, category, priority FROM category_rules WHERE user_id = ?', [userId])
-  const rates = await many<Rate>('SELECT currency, rate_to_chf AS rate, as_of AS asOf FROM exchange_rates WHERE user_id = ?', [userId])
+  const rules = await many<Rule>('SELECT pattern, category, priority FROM category_rules WHERE budget_id = ?', [userId])
+  const rates = await many<Rate>('SELECT currency, rate_to_chf AS rate, as_of AS asOf FROM exchange_rates WHERE budget_id = ?', [userId])
   const ready = parsed.map((row) => applyRate(row, rates))
   const batchId = randomUUID()
   const seenExact = new Map<string, number>()
@@ -45,7 +45,7 @@ export async function saveTransactions(userId: string, fileName: string, parsed:
   let missingChf = 0
 
   await withTx(async (conn) => {
-    await queryRows(conn, 'INSERT INTO import_batches (id, user_id, file_name, source_kind, provider, imported_count, skipped_count) VALUES (?, ?, ?, ?, ?, 0, 0)', [
+    await queryRows(conn, 'INSERT INTO import_batches (id, budget_id, file_name, source_kind, provider, imported_count, skipped_count) VALUES (?, ?, ?, ?, ?, 0, 0)', [
       batchId,
       userId,
       fileName.slice(0, 500),
@@ -61,7 +61,7 @@ export async function saveTransactions(userId: string, fileName: string, parsed:
       if (row.chfAmount == null) missingChf += 1
       const category = suggestCategory([row.description, row.merchant, row.details, row.categoryHint].filter(Boolean).join(' '), rules)
       await queryRows(conn, `INSERT INTO transactions (
-        id, user_id, source_kind, provider, account_ref, card_ref, booking_date, value_date, booked_at,
+        id, budget_id, source_kind, provider, account_ref, card_ref, booking_date, value_date, booked_at,
         description, details, merchant, currency, amount, chf_amount, exchange_rate, direction, balance,
         external_id, category, import_batch_id, import_file
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
@@ -98,7 +98,7 @@ export async function saveTransactions(userId: string, fileName: string, parsed:
 
 async function isDuplicate(conn: PoolConnection, userId: string, row: ParsedTx, seenExact: Map<string, number>, seenFuzzy: Map<string, number>, claimed: Set<string>): Promise<boolean> {
   if (row.externalId) {
-    const found = await queryRows<{ id: string }>(conn, 'SELECT id FROM transactions WHERE user_id = ? AND provider = ? AND external_id = ? LIMIT 1', [userId, row.provider, row.externalId])
+    const found = await queryRows<{ id: string }>(conn, 'SELECT id FROM transactions WHERE budget_id = ? AND provider = ? AND external_id = ? LIMIT 1', [userId, row.provider, row.externalId])
     if (found.length) return true
     const taken = await claimFuzzy(conn, userId, row, claimed)
     if (taken) {
@@ -109,7 +109,7 @@ async function isDuplicate(conn: PoolConnection, userId: string, row: ParsedTx, 
   }
   const exactKey = [row.provider, row.accountRef || '', row.bookedAt, row.amount, row.currency, normalizeKey(row.description)].join('|')
   const exact = await queryRows<{ total: number }>(conn, `SELECT COUNT(*) AS total FROM transactions
-    WHERE user_id = ? AND provider = ? AND booked_at = ? AND currency = ? AND ABS(amount - ?) < 0.009
+    WHERE budget_id = ? AND provider = ? AND booked_at = ? AND currency = ? AND ABS(amount - ?) < 0.009
       AND LOWER(description) = ? AND (account_ref <=> ? OR (? IS NULL AND account_ref IS NULL))`, [
     userId, row.provider, row.bookedAt, row.currency, row.amount, normalizeKey(row.description), row.accountRef, row.accountRef,
   ])
@@ -120,7 +120,7 @@ async function isDuplicate(conn: PoolConnection, userId: string, row: ParsedTx, 
   }
   const fuzzyKey = [row.provider, row.accountRef || '', row.bookingDate, row.amount, row.currency].join('|')
   const candidates = await queryRows<Existing>(conn, `SELECT id, description, external_id FROM transactions
-    WHERE user_id = ? AND provider = ? AND booking_date = ? AND currency = ? AND ABS(amount - ?) < 0.009
+    WHERE budget_id = ? AND provider = ? AND booking_date = ? AND currency = ? AND ABS(amount - ?) < 0.009
       AND (account_ref = ? OR account_ref IS NULL OR ? IS NULL)`, [
     userId, row.provider, row.bookingDate, row.currency, row.amount, row.accountRef, row.accountRef,
   ])
@@ -137,7 +137,7 @@ async function isDuplicate(conn: PoolConnection, userId: string, row: ParsedTx, 
 
 async function claimFuzzy(conn: PoolConnection, userId: string, row: ParsedTx, claimed: Set<string>): Promise<string | null> {
   const candidates = await queryRows<Existing>(conn, `SELECT id, description, external_id FROM transactions
-    WHERE user_id = ? AND provider = ? AND booking_date = ? AND currency = ? AND ABS(amount - ?) < 0.009
+    WHERE budget_id = ? AND provider = ? AND booking_date = ? AND currency = ? AND ABS(amount - ?) < 0.009
       AND external_id IS NULL AND (account_ref = ? OR account_ref IS NULL OR ? IS NULL)`, [
     userId, row.provider, row.bookingDate, row.currency, row.amount, row.accountRef, row.accountRef,
   ])

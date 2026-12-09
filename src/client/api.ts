@@ -13,11 +13,14 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (response.status === 204) return undefined as T
   const text = await response.text()
   const data = text ? JSON.parse(text) : {}
-  if (!response.ok) throw new ApiError(response.status, data.error || 'Request failed')
+  if (!response.ok) {
+    if (response.status === 409 && data.error === 'Choose a budget' && !location.pathname.startsWith('/choose')) location.assign('/choose')
+    throw new ApiError(response.status, data.error || 'Request failed')
+  }
   return data as T
 }
 
-export type User = { id: string; firstName: string; lastName: string; email: string; role: 'admin' | 'user' }
+export type User = { id: string; firstName: string; lastName: string; email: string; role: 'admin' | 'user'; budget: { id: string; name: string } | null }
 
 export function money(value: number | null | undefined, currency = 'CHF'): string {
   if (value == null || Number.isNaN(Number(value))) return '—'

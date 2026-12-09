@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { api, money, today } from '../api'
 import { applySort } from '../sort'
 import { Banner, SortHeader, SortLink, useBusy, useColumnSort } from '../ui'
@@ -23,6 +23,7 @@ type Entry = {
   notes: string | null
   schedule: string
   weekendShift: 'keep' | 'before' | 'after'
+  paidWith: string | null
   change: 'edited' | 'added' | 'removed' | null
 }
 
@@ -32,7 +33,7 @@ type ActiveSet = { id: string; name: string } | null
 
 const empty = {
   description: '', contactName: '', familyMember: '', category: '', direction: 'expense', firstPayDate: today(),
-  frequency: 'monthly', endMode: 'open', occurrenceCount: '12', untilDate: '', amount: '', currency: 'CHF', exchangeRate: '', inflationPercent: '0', weekendShift: 'keep', notes: '',
+  frequency: 'monthly', endMode: 'open', occurrenceCount: '12', untilDate: '', amount: '', currency: 'CHF', exchangeRate: '', inflationPercent: '0', weekendShift: 'keep', paidWith: '', notes: '',
 }
 
 export function BudgetPage() {
@@ -48,6 +49,7 @@ export function BudgetPage() {
   const [editing, setEditing] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
   const [reveal, setReveal] = useState(0)
+  const location = useLocation()
   const formRef = useRef<HTMLFormElement>(null)
   const [plan, setPlan] = useState({ startDate: today(), days: '360', startAmount: '0', title: '' })
   const { error, note, setNote, busy, run } = useBusy()
@@ -70,6 +72,11 @@ export function BudgetPage() {
     if (!reveal) return
     formRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
   }, [reveal])
+  useEffect(() => {
+    const id = location.hash.slice(1)
+    if (!id) return
+    document.getElementById(id)?.scrollIntoView({ block: 'start' })
+  }, [location.hash])
 
   function edit(entry: Entry) {
     setEditing(entry.id)
@@ -91,6 +98,7 @@ export function BudgetPage() {
       exchangeRate: entry.exchangeRate && entry.currency !== 'CHF' ? String(entry.exchangeRate) : '',
       inflationPercent: String(entry.inflationPercent),
       weekendShift: entry.weekendShift || 'keep',
+      paidWith: entry.paidWith || '',
       notes: entry.notes || '',
     })
   }
@@ -125,6 +133,12 @@ export function BudgetPage() {
           <a className="btn secondary" href="/api/budget/export">Excel</a>
           <button className="btn" type="button" onClick={() => { setEditing(null); setForm({ ...empty, firstPayDate: today() }); setOpen(true); setReveal((count) => count + 1) }}>Add entry</button>
         </div>
+        <nav className="page-jump" aria-label="Budget sections">
+          <Link to="#budget-create">Create the budget list</Link>
+          <Link to="#budget-entries">Entries</Link>
+          <Link to="#budget-sets">Budget sets</Link>
+          <Link to="#budget-lists">Saved lists</Link>
+        </nav>
       </div>
       <Banner error={error} note={note} />
       {open && (
@@ -153,6 +167,16 @@ export function BudgetPage() {
               <select value={form.direction} onChange={(event) => setForm({ ...form, direction: event.target.value })}>
                 <option value="expense">Expense</option>
                 <option value="income">Income</option>
+              </select>
+            </label>
+            <label className="field">Paid with
+              <select value={form.paidWith} onChange={(event) => setForm({ ...form, paidWith: event.target.value })}>
+                <option value="">Bank account</option>
+                <option value="Liberty">Liberty</option>
+                <option value="Viseca">Viseca</option>
+                <option value="Swisscard">Swisscard</option>
+                <option value="UBS Visa">UBS Visa</option>
+                <option value="Revolut">Revolut</option>
               </select>
             </label>
             <label className="field">First pay date<input type="date" value={form.firstPayDate} onChange={(event) => setForm({ ...form, firstPayDate: event.target.value })} required /></label>
@@ -196,6 +220,7 @@ export function BudgetPage() {
           </div>
           <p className="muted">{form.currency === 'CHF' ? money(Number(form.amount) || 0) : `${form.amount || 0} ${form.currency} · ${Number.isFinite(chfPreview) ? money(chfPreview) : 'CHF —'} · rate ${form.exchangeRate || '—'}`}</p>
           <p className="muted">The increase applies on each anniversary of the first pay date and compounds. A car insurance of 100 with 5% becomes 105 the next year. A repeated payment that lands on Saturday or Sunday can move to Friday or Monday. The following payment still uses the original day.</p>
+          {form.paidWith && <p className="muted">This stays in the list and is left out of the balance. The {form.paidWith} payment is the amount that leaves the bank. Create the budget list again after this choice.</p>}
           <label className="field">Notes<textarea value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} /></label>
           <div className="row">
             <button className="btn" disabled={busy} type="submit">{editing ? 'Save changes' : 'Save entry'}</button>
@@ -204,7 +229,7 @@ export function BudgetPage() {
         </form>
       )}
 
-      <form className="card stack" onSubmit={(event) => {
+      <form className="card stack" id="budget-create" onSubmit={(event) => {
         event.preventDefault()
         run(async () => {
           const created = await api<{ id: string; lines: number }>('/api/budget-plans', { method: 'POST', body: JSON.stringify({ ...plan, days: Number(plan.days), startAmount: Number(plan.startAmount) }) })
@@ -226,7 +251,7 @@ export function BudgetPage() {
         </div>
       </form>
 
-      <div className="card stack">
+      <div className="card stack" id="budget-entries">
         <div className="spread">
           <h2>Entries</h2>
           <input placeholder="Search description, contact, person, category" value={query} onChange={(event) => { setQuery(event.target.value); load(event.target.value) }} />
@@ -249,7 +274,7 @@ export function BudgetPage() {
               {shownEntries.map((entry) => (
                 <tr key={`${entry.change || 'same'}-${entry.id}`} className={entry.change === 'edited' ? 'entry-changed' : entry.change === 'added' ? 'entry-added' : entry.change === 'removed' ? 'entry-removed' : undefined}>
                   <td>{entry.firstPayDate}</td>
-                  <td className="wrap">{entry.description}{entry.contactName ? <div className="muted">{entry.contactName}</div> : null}{entry.category ? <span className="tag">{entry.category}</span> : null}{entry.change === 'edited' ? <span className="tag warn">Changed</span> : entry.change === 'added' ? <span className="tag">Added</span> : entry.change === 'removed' ? <span className="tag bad">Removed</span> : null}</td>
+                  <td className="wrap">{entry.description}{entry.contactName ? <div className="muted">{entry.contactName}</div> : null}{entry.category ? <span className="tag">{entry.category}</span> : null}{entry.paidWith ? <span className="tag">Paid with {entry.paidWith}</span> : null}{entry.change === 'edited' ? <span className="tag warn">Changed</span> : entry.change === 'added' ? <span className="tag">Added</span> : entry.change === 'removed' ? <span className="tag bad">Removed</span> : null}</td>
                   <td>{entry.familyMember}</td>
                   <td>{entry.schedule}{entry.inflationPercent ? <div className="muted">+{entry.inflationPercent}% / year</div> : null}</td>
                   <td className={entry.direction === 'expense' ? 'debit' : 'credit'}>
@@ -276,7 +301,7 @@ export function BudgetPage() {
         </div>
       </div>
 
-      <div className="card stack">
+      <div className="card stack" id="budget-sets">
         <h2>Budget sets</h2>
         <p className="muted">Give this list of entries a name to keep a copy. Changing an entry afterwards leaves the saved set as it was. Loading a set replaces the entries shown here. Save the current entries under another name first if you want to keep those changes.</p>
         <form className="row" onSubmit={(event) => {
@@ -322,7 +347,7 @@ export function BudgetPage() {
         </div>
       </div>
 
-      <div className="card stack">
+      <div className="card stack" id="budget-lists">
         <h2>Saved lists</h2>
         {!plans.length && <p className="muted">A list is the day-by-day projection you can export and match to real transactions.</p>}
         {!!plans.length && (

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
-import { currentUser } from '../auth.ts'
+import { currentScope } from '../scope.ts'
 import { exec, many, one } from '../db.ts'
 import { HttpError, likeTerm } from '../http.ts'
 import { pricePerKg } from '../inventory.ts'
@@ -97,10 +97,10 @@ const SELECT = `SELECT i.id, i.description, i.store_name AS storeName, i.store_c
 
 export function registerInventory(app: FastifyInstance): void {
   app.get('/api/inventory', async (request) => {
-    const user = await currentUser(request)
+    const { budgetId } = await currentScope(request)
     const query = request.query as { q?: string; status?: string; sort?: string; dir?: string; offset?: string }
-    const where = ['i.user_id = ?']
-    const params: unknown[] = [user.id]
+    const where = ['i.budget_id = ?']
+    const params: unknown[] = [budgetId]
     if (query.status === 'consumed') where.push('i.consumed_at IS NOT NULL')
     else if (query.status === 'expiring') where.push('i.consumed_at IS NULL AND i.expiry_date IS NOT NULL AND i.expiry_date <= DATE_ADD(CURDATE(), INTERVAL 14 DAY)')
     else if (query.status !== 'all') where.push('i.consumed_at IS NULL')
@@ -121,7 +121,7 @@ export function registerInventory(app: FastifyInstance): void {
         SUM(consumed_at IS NULL) AS inStock,
         SUM(consumed_at IS NULL AND expiry_date IS NOT NULL AND expiry_date <= DATE_ADD(CURDATE(), INTERVAL 14 DAY)) AS expiring,
         SUM(consumed_at IS NULL AND expiry_date IS NOT NULL AND expiry_date < CURDATE()) AS expired
-      FROM inventory_items WHERE user_id = ?`, [user.id])
+      FROM inventory_items WHERE budget_id = ?`, [budgetId])
     return {
       items: rows.map(present),
       total: Number(count?.total || 0),
@@ -132,22 +132,22 @@ export function registerInventory(app: FastifyInstance): void {
   })
 
   app.post('/api/inventory', async (request, reply) => {
-    const user = await currentUser(request)
+    const { budgetId } = await currentScope(request)
     const item = readItem(request.body as Record<string, unknown>)
     const id = randomUUID()
     await exec(`INSERT INTO inventory_items (
-        id, user_id, description, store_name, store_chain, purchased_at, quantity, weight, unit_price, price_per_kg, line_total, currency, expiry_date, location, notes
+        id, budget_id, description, store_name, store_chain, purchased_at, quantity, weight, unit_price, price_per_kg, line_total, currency, expiry_date, location, notes
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
-      id, user.id, item.description, item.storeName, item.storeChain, item.purchasedAt, item.quantity, item.weight, item.unitPrice, item.pricePerKg, item.lineTotal, item.currency, item.expiryDate, item.location, item.notes,
+      id, budgetId, item.description, item.storeName, item.storeChain, item.purchasedAt, item.quantity, item.weight, item.unitPrice, item.pricePerKg, item.lineTotal, item.currency, item.expiryDate, item.location, item.notes,
     ])
     reply.code(201)
     return { id }
   })
 
   app.put('/api/inventory/:id', async (request) => {
-    const user = await currentUser(request)
+    const { budgetId } = await currentScope(request)
     const { id } = request.params as { id: string }
-    const owned = await one<{ receipt_item_id: string | null }>('SELECT receipt_item_id FROM inventory_items WHERE id = ? AND user_id = ?', [id, user.id])
+    const owned = await one<{ receipt_item_id: string | null }>('SELECT receipt_item_id FROM inventory_items WHERE id = ? AND budget_id = ?', [id, budgetId])
     if (!owned) throw new HttpError(404, 'Inventory item not found')
     const item = readItem(request.body as Record<string, unknown>)
     await exec(`UPDATE inventory_items SET description=?, store_name=?, store_chain=?, purchased_at=?, quantity=?, weight=?, unit_price=?, price_per_kg=?, line_total=?, currency=?, expiry_date=?, location=?, notes=? WHERE id=?`, [
@@ -162,25 +162,25 @@ export function registerInventory(app: FastifyInstance): void {
   })
 
   app.post('/api/inventory/:id/consume', async (request) => {
-    const user = await currentUser(request)
-    const result = await exec('UPDATE inventory_items SET consumed_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ? AND consumed_at IS NULL', [(request.params as { id: string }).id, user.id])
+    const { budgetId } = await currentScope(request)
+    const result = await exec('UPDATE inventory_items SET consumed_at = CURRENT_TIMESTAMP WHERE id = ? AND budget_id = ? AND consumed_at IS NULL', [(request.params as { id: string }).id, budgetId])
     if (!result.affectedRows) throw new HttpError(404, 'Inventory item not found')
     return { ok: true }
   })
 
   app.delete('/api/inventory/:id', async (request) => {
-    const user = await currentUser(request)
+    const { budgetId } = await currentScope(request)
     const { id } = request.params as { id: string }
-    const owned = await one<{ receipt_item_id: string | null }>('SELECT receipt_item_id FROM inventory_items WHERE id = ? AND user_id = ?', [id, user.id])
+    const owned = await one<{ receipt_item_id: string | null }>('SELECT receipt_item_id FROM inventory_items WHERE id = ? AND budget_id = ?', [id, budgetId])
     if (!owned) throw new HttpError(404, 'Inventory item not found')
     if (owned.receipt_item_id) await exec('UPDATE receipt_items SET stocked = 0 WHERE id = ?', [owned.receipt_item_id])
-    await exec('DELETE FROM inventory_items WHERE id = ? AND user_id = ?', [id, user.id])
+    await exec('DELETE FROM inventory_items WHERE id = ? AND budget_id = ?', [id, budgetId])
     return { ok: true }
   })
 
   app.post('/api/inventory/:id/restore', async (request) => {
-    const user = await currentUser(request)
-    const result = await exec('UPDATE inventory_items SET consumed_at = NULL WHERE id = ? AND user_id = ?', [(request.params as { id: string }).id, user.id])
+    const { budgetId } = await currentScope(request)
+    const result = await exec('UPDATE inventory_items SET consumed_at = NULL WHERE id = ? AND budget_id = ?', [(request.params as { id: string }).id, budgetId])
     if (!result.affectedRows) throw new HttpError(404, 'Inventory item not found')
     return { ok: true }
   })

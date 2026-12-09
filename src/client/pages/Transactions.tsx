@@ -1,7 +1,7 @@
 import { useEffect, useState, type ChangeEvent } from 'react'
 import { api, money, rateText } from '../api'
 import { nextColumnSort } from '../sort'
-import { Banner, useBusy } from '../ui'
+import { Banner, useBusy, useUser } from '../ui'
 
 type Row = {
   id: string
@@ -19,6 +19,7 @@ type Row = {
   exchangeRate: number | null
   category: string | null
   importFile: string | null
+  hidden: boolean
 }
 
 const columns = [
@@ -31,6 +32,8 @@ const columns = [
 ] as const
 
 export function TransactionsPage() {
+  const me = useUser()
+  const admin = me.role === 'admin'
   const [rows, setRows] = useState<Row[]>([])
   const [total, setTotal] = useState(0)
   const [categories, setCategories] = useState<string[]>([])
@@ -112,6 +115,7 @@ export function TransactionsPage() {
       </div>
       <Banner error={error} note={note} />
       <p className="muted">UBS and Revolut CSV, Raiffeisen PDF, Viseca CSV, Swisscard CSV or Excel, Liberty Excel, and UBS Visa CSV or PDF. Importing the same download again skips rows that are already stored. Card files and the bank payment of that card stay separate, so a Liberty budget can use the card lines.</p>
+      {admin && <p className="muted">Hide keeps a transaction on your lists and leaves it out of every other account.</p>}
       <div className="row">
         <button className={`btn ${source === '' ? '' : 'secondary'}`} onClick={() => setSource('')}>All</button>
         <button className={`btn ${source === 'bank' ? '' : 'secondary'}`} onClick={() => setSource('bank')}>Bank</button>
@@ -136,12 +140,13 @@ export function TransactionsPage() {
           <thead>
             <tr>
               {columns.map(([key, label]) => <th key={key}><button onClick={() => toggle(key)}>{label}{sort === key ? (dir === 'asc' ? ' ↑' : ' ↓') : ''}</button></th>)}
+              {admin && <th>Hide</th>}
               <th></th>
             </tr>
           </thead>
           <tbody>
             {rows.map((row) => (
-              <tr key={row.id}>
+              <tr key={row.id} className={row.hidden ? 'tx-hidden' : undefined}>
                 <td>{row.bookingDate}{row.valueDate && row.valueDate !== row.bookingDate ? <div className="muted">value {row.valueDate}</div> : null}</td>
                 <td className="wrap">{row.description}{row.details ? <div className="muted">{row.details}</div> : null}<div className="muted">{[row.accountRef, row.cardRef, row.importFile].filter(Boolean).join(' · ')}</div></td>
                 <td>{row.provider}<div className="muted">{row.sourceKind}</div></td>
@@ -159,6 +164,18 @@ export function TransactionsPage() {
                   {row.currency === 'CHF' ? money(row.amount) : row.chfAmount == null ? '—' : money(row.chfAmount)}
                   {row.currency !== 'CHF' && <div className="muted">{row.exchangeRate ? `rate ${rateText(row.exchangeRate)}` : 'no rate'}</div>}
                 </td>
+                {admin && <td>
+                  <label className="check hide-check">
+                    <input type="checkbox" checked={row.hidden} disabled={busy} onChange={(event) => {
+                      const hidden = event.target.checked
+                      run(async () => {
+                        await api(`/api/transactions/${row.id}`, { method: 'PATCH', body: JSON.stringify({ hidden }) })
+                        setRows((current) => current.map((item) => item.id === row.id ? { ...item, hidden } : item))
+                      })
+                    }} />
+                    Hide
+                  </label>
+                </td>}
                 <td><button className="btn small danger" onClick={() => run(async () => { if (!confirm('Delete this transaction?')) return; await api(`/api/transactions/${row.id}`, { method: 'DELETE' }); await load(0) })}>Delete</button></td>
               </tr>
             ))}

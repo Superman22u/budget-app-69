@@ -47,9 +47,12 @@ function descriptionOf(line: string, amounts: number[]): string {
 
 function findWhen(text: string): string | null {
   const repaired = text
+    .replace(/(\d{2})\s*:\s*(\d{2})(?:\s*:\s*(\d{2}))?/g, (_match, hour, minute, second) => `${hour}:${minute}:${second || '00'}`)
     .replace(/(\d{2}),0\d(\d)\s*,\s*(20\d{2})/g, '$1.0$2.$3')
-    .replace(/(\d{2})[.,](\d{2})[.,](20\d{2})/g, '$1.$2.$3')
-  const date = repaired.match(/(\d{2})\.(\d{2})\.(20\d{2})/)
+    .replace(/(\d{2})[.,/](\d{2})[.,/](20\d{2})/g, '$1.$2.$3')
+  const full = repaired.match(/(\d{2})\.(\d{2})\.(20\d{2})/)
+  const short = full ? null : repaired.match(/(\d{2})\.(\d{2})\.(\d{2})(?!\d)/)
+  const date = full || (short ? [short[0], short[1], short[2], `20${short[3]}`] : null)
   if (!date) return null
   const day = Number(date[1])
   const month = Number(date[2])
@@ -62,6 +65,10 @@ function findWhen(text: string): string | null {
 
 function findTotal(text: string): number | null {
   const normalized = normalizeLine(text)
+  const aldi = normalized.match(/aldi\s+preis\s+(\d+\.\d{2})/i)
+  if (aldi && Number(aldi[1]) > 0) return Number(aldi[1])
+  const lidl = normalized.match(/(?:zu\s+zah\w*|dein\s+\S+\s+preis|lidl\s+preis)\s+(\d+\.\d{2})/i)
+  if (lidl && Number(lidl[1]) > 0) return Number(lidl[1])
   const labeled = normalized.match(/(?:total\s+chf|summe\s+chf)\s+(\d+\.\d{2})/i)
   if (labeled && Number(labeled[1]) > 0) return Number(labeled[1])
   const paid = normalized.match(/(?:kreditkarten|mastercard|maestro|visa|amex|twint)\s+(\d+\.\d{2})/i)
@@ -70,10 +77,10 @@ function findTotal(text: string): number | null {
 }
 
 function findPayment(text: string): string | null {
-  const match = text.match(/mastercard|maestro|visa|amex|twint|kreditkarten/i)
+  const match = text.match(/mastercard|wastercard|maestro|visa|amex|twint|kreditkarten/i)
   if (!match) return null
   const word = match[0].toLowerCase()
-  if (word === 'mastercard') return 'Mastercard'
+  if (word === 'mastercard' || word === 'wastercard') return 'Mastercard'
   if (word === 'maestro') return 'Maestro'
   if (word === 'visa') return 'Visa'
   if (word === 'amex') return 'Amex'
@@ -103,6 +110,17 @@ function findStore(lines: string[], chain: string | null): string | null {
     if (lines.some((line) => /rapperswil/i.test(line))) return 'Ochsner Sport Rapperswil'
     if (lines.some((line) => /sonnenhof/i.test(line))) return 'Ochsner Sport Sonnenhof'
     return 'Ochsner Sport'
+  }
+  if (chain === 'Aldi') {
+    const place = lines.map(normalizeLine).map((line) => line.match(/(\d{4})\s+([A-Za-zÄÖÜäöü][A-Za-zÄÖÜäöü .-]{1,})/)).find(Boolean)
+    const city = place?.[2].replace(/[^A-Za-zÄÖÜäöü .-]/g, '').trim()
+    return city ? `Aldi ${city}` : 'Aldi'
+  }
+  if (chain === 'Lidl') {
+    const index = lines.findIndex((line) => /einkauf\s+get[aä]tigt/i.test(line))
+    const place = index >= 0 ? lines.slice(index + 1).map(normalizeLine).find((line) => /[A-Za-zÄÖÜäöü]{3,}/.test(line) && !/details|filiale/i.test(line)) : null
+    const city = place?.split('(')[0].replace(/[^A-Za-zÄÖÜäöü .-]/g, '').trim()
+    return city ? `Lidl ${city}` : 'Lidl'
   }
   if (chain === 'Denner') {
     const street = lines.findIndex((line) => /strasse|str\./i.test(line))
@@ -297,6 +315,77 @@ function dennerItems(lines: string[]): ParsedItem[] {
   return items
 }
 
+function aldiItems(lines: string[]): ParsedItem[] {
+  const items: ParsedItem[] = []
+  let pending: { count: number; unit: number } | null = null
+  for (const raw of lines) {
+    const line = normalizeLine(raw)
+    if (!line) continue
+    if (/^zwischensumme\b|^rundung\b|^aldi\s+preis\b|^total-eft\b|^total\b|cardholder|^mastercard\b|^maestro\b/i.test(line)) break
+    const quantity = line.match(/^(\d+)\s*[xX×]+\s*(\d+\.\d{2})$/)
+    if (quantity) {
+      pending = { count: Number(quantity[1]), unit: Number(quantity[2]) }
+      continue
+    }
+    const product = line.replace(/^[^0-9]+/, '').match(/^\d{5,8}\s+(.+)$/)
+    if (!product) continue
+    const amounts = moneyValues(product[1])
+    if (!amounts.length) continue
+    const lineTotal = amounts[amounts.length - 1]
+    const description = descriptionOf(product[1], amounts).replace(/\s+[ABD]$/i, '').replace(/[\s.|]+$/g, '').trim()
+    if (description.length < 2 || !/[A-Za-zÄÖÜäöü]/.test(description)) continue
+    const count = pending?.count || 1
+    items.push({
+      description,
+      quantity: count,
+      weight: null,
+      unitPrice: pending?.unit ?? (count > 1 ? round2(lineTotal / count) : lineTotal),
+      lineTotal,
+    })
+    pending = null
+  }
+  return items
+}
+
+function lidlItems(lines: string[]): ParsedItem[] {
+  const items: ParsedItem[] = []
+  let started = false
+  for (const raw of lines) {
+    const line = normalizeLine(raw)
+    if (!line) continue
+    if (/^chf$/i.test(line)) {
+      started = true
+      continue
+    }
+    if (!started && /\d+\.\d{2}\s*[ABD]\s*$/i.test(line)) started = true
+    if (!started) continue
+    if (/^zu\s+zah|^karte\b|^kundenbeleg\b|^gesamter\s+preis|^buchung\b|^\*\*\*/i.test(line)) break
+    if (/preis/i.test(line) && !/[ABD]\s*$/i.test(line)) break
+    const quantity = line.match(/^[^\d]*(\d+)\s*[xX×]+\s*(\d+\.\d{2})\s*$/)
+    const previous = items[items.length - 1]
+    if (quantity && previous?.lineTotal != null) {
+      const count = Number(quantity[1])
+      const unit = Number(quantity[2])
+      if (Math.abs(Math.abs(previous.lineTotal) - round2(count * unit)) < 0.08) {
+        previous.quantity = count
+        previous.unitPrice = unit
+      }
+      continue
+    }
+    if (/mwst|total-eft|hotline|www\.|lidl\.ch|punkte|filiale|kundenbeleg/i.test(line)) continue
+    const amounts = moneyValues(line)
+    if (!amounts.length) continue
+    let price = amounts[amounts.length - 1]
+    const discount = /plus|plns|flus|reba|rsba|rebu|rebh/i.test(line)
+    if (discount) price = -Math.abs(price)
+    const description = (discount ? 'Lidl Plus Rabatt' : descriptionOf(line, [price]).replace(/\s+[ABD]$/i, '').trim())
+    if (description.length < 2 || !/[A-Za-zÄÖÜäöü]/.test(description)) continue
+    if (!discount && /^[^A-Za-zÄÖÜäöü]*$/.test(description.replace(/[xX×%&.\s]/g, ''))) continue
+    items.push({ description, quantity: price < 0 ? null : 1, weight: null, unitPrice: price, lineTotal: price })
+  }
+  return items
+}
+
 function itemsFrom(lines: string[]): ParsedItem[] {
   const items: ParsedItem[] = []
   let pending: ParsedItem | null = null
@@ -351,7 +440,8 @@ function itemsFrom(lines: string[]): ParsedItem[] {
 export function parsePhotoReceipt(text: string, notes: string | null = photoNote): ParsedReceipts {
   const lines = text.split('\n').map((line) => line.trim()).filter(Boolean)
   const chain = findChain(text)
-  const card = (text.match(/[Xx*]{2,}[\s-]*(\d{4})/) || [])[1] || null
+  const cards = [...text.matchAll(/([XKx*]{2,})[\s./-]*(\d{4})/g)]
+  const card = cards.sort((left, right) => right[1].length - left[1].length)[0]?.[2] || null
   const receipt: ParsedReceipt = {
     storeName: findStore(lines, chain),
     storeChain: chain,
@@ -362,7 +452,7 @@ export function parsePhotoReceipt(text: string, notes: string | null = photoNote
     cardHint: card,
     notes,
     rawText: text.slice(0, 20000),
-    items: chain === 'Denner' ? dennerItems(lines) : chain === 'Landi' ? landiItems(lines) : chain === 'Ochsner Sport' ? ochsnerItems(lines) : itemsFrom(lines),
+    items: chain === 'Denner' ? dennerItems(lines) : chain === 'Landi' ? landiItems(lines) : chain === 'Ochsner Sport' ? ochsnerItems(lines) : chain === 'Aldi' ? aldiItems(lines) : chain === 'Lidl' ? lidlItems(lines) : itemsFrom(lines),
   }
   return { kind: 'receipts', receipts: [receipt] }
 }

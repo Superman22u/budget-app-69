@@ -4,7 +4,8 @@ import bcrypt from 'bcryptjs'
 import { currentUser, sessionCookie } from '../auth.ts'
 import { one, many, exec } from '../db.ts'
 import { HttpError } from '../http.ts'
-import { newToken, seedUserDefaults, sha256 } from '../seed.ts'
+import { openBudget } from '../scope.ts'
+import { newToken, sha256 } from '../seed.ts'
 import { mailConfigured, sendPasswordReset } from '../mail.ts'
 
 const attempts = new Map<string, { count: number; resetAt: number }>()
@@ -34,8 +35,8 @@ function passwordOf(value: unknown): string {
 
 type UserRow = { id: string; first_name: string; last_name: string; email: string; role: 'admin' | 'user'; password_hash: string }
 
-function publicUser(user: UserRow) {
-  return { id: user.id, firstName: user.first_name, lastName: user.last_name, email: user.email, role: user.role }
+function publicUser(user: UserRow, budget: { id: string; name: string } | null = null) {
+  return { id: user.id, firstName: user.first_name, lastName: user.last_name, email: user.email, role: user.role, budget }
 }
 
 function cookieOptions() {
@@ -62,10 +63,9 @@ export function registerAuth(app: FastifyInstance): void {
     await exec('INSERT INTO users (id, first_name, last_name, email, password_hash, role) VALUES (?, ?, ?, ?, ?, ?)', [
       id, firstName.slice(0, 100), lastName.slice(0, 100), email, await bcrypt.hash(password, 10), 'user',
     ])
-    await seedUserDefaults(id)
     const token = app.jwt.sign({ sub: id, role: 'user', email }, { expiresIn: '14d' })
     reply.setCookie(sessionCookie, token, cookieOptions())
-    return { id, firstName, lastName, email, role: 'user' }
+    return { id, firstName, lastName, email, role: 'user' as const, budget: null }
   })
 
   app.post('/api/auth/login', async (request, reply) => {
@@ -97,7 +97,7 @@ export function registerAuth(app: FastifyInstance): void {
     const session = await currentUser(request)
     const user = await one<UserRow>('SELECT id, first_name, last_name, email, role, password_hash FROM users WHERE id = ?', [session.id])
     if (!user) throw new HttpError(401, 'Sign in required')
-    return publicUser(user)
+    return publicUser(user, await openBudget({ id: user.id, role: user.role, email: user.email }))
   })
 
   app.post('/api/auth/forgot', async (request) => {

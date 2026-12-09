@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module'
 import { HttpError } from '../http.ts'
-import { emptyHealthDocument, parseReceiptText, parseSwica } from './documents.ts'
+import { emptyHealthDocument, parseCoopReceipt, parseReceiptText, parseSwica } from './documents.ts'
 import { parseMoneySpreadsheet, parseMoneyText, parseRaiffeisen, parseUbsAccountPdf, parseUbsVisaPdf } from './money.ts'
 import { readReceiptPhoto, readReceiptSpan } from './ocr.ts'
 import { parsePhotoReceipt } from './photoReceipt.ts'
@@ -13,6 +13,40 @@ const pdfParse = require('pdf-parse/lib/pdf-parse.js') as (data: Buffer) => Prom
 async function pdfText(buffer: Buffer): Promise<string> {
   const result = await pdfParse(buffer)
   return result.text || ''
+}
+
+async function pdfLayout(buffer: Buffer): Promise<string> {
+  const PDFJS = require('pdf-parse/lib/pdf.js/v1.10.100/build/pdf.js') as {
+    disableWorker: boolean
+    getDocument: (data: Buffer) => Promise<{ numPages: number; destroy: () => void; getPage: (page: number) => Promise<{ getTextContent: () => Promise<{ items: { str: string; transform: number[] }[] }> }> }>
+  }
+  PDFJS.disableWorker = true
+  const doc = await PDFJS.getDocument(buffer)
+  const pages: string[] = []
+  for (let pageNo = 1; pageNo <= doc.numPages; pageNo++) {
+    const page = await doc.getPage(pageNo)
+    const content = await page.getTextContent()
+    const rows = new Map<number, { x: number; str: string }[]>()
+    for (const item of content.items) {
+      if (!item.str) continue
+      const y = Math.round(item.transform[5])
+      const key = [...rows.keys()].find((row) => Math.abs(row - y) <= 2) ?? y
+      rows.set(key, [...(rows.get(key) || []), { x: item.transform[4], str: item.str }])
+    }
+    const lines = [...rows.keys()].sort((left, right) => right - left).map((key) => {
+      const cells = rows.get(key)!.sort((left, right) => left.x - right.x)
+      let line = ''
+      let previous = 0
+      for (const cell of cells) {
+        line += !line ? cell.str : `${cell.x - previous > 12 ? '\t' : ' '}${cell.str}`
+        previous = cell.x
+      }
+      return line
+    })
+    pages.push(lines.join('\n'))
+  }
+  doc.destroy()
+  return pages.join('\n')
 }
 
 export async function parseUpload(filename: string, buffer: Buffer, expect?: string): Promise<ParsedFile> {
@@ -84,6 +118,7 @@ async function parsePdf(buffer: Buffer, expect?: string): Promise<ParsedFile> {
     throw new HttpError(400, 'This PDF has no readable text. Bank and card PDFs from UBS are easier as CSV. Scans belong on Healthcare or Receipts.')
   }
   if (/leistungsabrechnung|swica gesundheitsorganisation/i.test(text)) return parseSwica(text)
+  if (/coop/i.test(text) && /menge/i.test(text) && /preis/i.test(text)) return parseCoopReceipt(await pdfLayout(buffer))
   if (/genossenschaft migros|artikelbezeichnung/i.test(text)) return parseReceiptText(text)
   if (/raiffeisen/i.test(text) && /belastung|gutschrift|kontoauszug/i.test(text)) return parseRaiffeisen(text)
   if (/total kartenbuchungen|kreditkarten/i.test(text) && /buchungstext|einkauf/i.test(text)) return parseUbsVisaPdf(text)

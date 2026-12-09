@@ -20,6 +20,7 @@ export type BudgetEntry = {
   inflationPercent: number
   notes: string | null
   weekendShift: WeekendShift
+  paidWith: string | null
 }
 
 export type PlanLineDraft = {
@@ -34,6 +35,7 @@ export type PlanLineDraft = {
   chfAmount: number
   familyMember: string | null
   category: string | null
+  paidWith: string | null
 }
 
 const FREQUENCIES = new Set<Frequency>(['once', 'weekly', 'biweekly', 'monthly', 'bimonthly', 'quarterly', 'semiannual', 'yearly'])
@@ -122,6 +124,7 @@ export function expandEntry(entry: BudgetEntry, windowStart: string, windowEnd: 
         chfAmount: round2(sign * chfMagnitude),
         familyMember: entry.familyMember,
         category: entry.category,
+        paidWith: entry.paidWith || null,
       })
     }
     count += 1
