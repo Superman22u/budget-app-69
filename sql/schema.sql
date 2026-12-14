@@ -177,9 +177,19 @@ CREATE TABLE IF NOT EXISTS budget_plan_lines (
   family_member VARCHAR(120) NULL,
   category VARCHAR(80) NULL,
   paid_with VARCHAR(40) NULL,
+  set_name VARCHAR(200) NULL,
+  entry_key CHAR(36) NULL,
   KEY idx_line_plan (plan_id, due_date),
   CONSTRAINT fk_line_plan FOREIGN KEY (plan_id) REFERENCES budget_plans(id) ON DELETE CASCADE,
   CONSTRAINT fk_line_entry FOREIGN KEY (budget_entry_id) REFERENCES budget_entries(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS budget_plan_sets (
+  plan_id CHAR(36) NOT NULL,
+  name VARCHAR(200) NOT NULL,
+  sort_order INT NOT NULL,
+  PRIMARY KEY (plan_id, sort_order),
+  CONSTRAINT fk_plan_sets_plan FOREIGN KEY (plan_id) REFERENCES budget_plans(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS import_batches (
@@ -216,6 +226,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   balance DECIMAL(14,2) NULL,
   external_id VARCHAR(120) NULL,
   category VARCHAR(80) NULL,
+  family_member VARCHAR(120) NULL,
   hidden TINYINT NOT NULL DEFAULT 0,
   import_batch_id CHAR(36) NULL,
   import_file VARCHAR(500) NULL,

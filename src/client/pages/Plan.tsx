@@ -24,12 +24,15 @@ type Line = {
   runningBudget: number
   runningActual: number
   paidWith: string | null
+  setName: string | null
   countsInBalance: boolean
   parts: { description: string; chfAmount: number }[]
   otherCardChf: number | null
   links: LinkRow[]
 }
-type Payload = { plan: { id: string; title: string; startDate: string; days: number; startAmount: number }; lines: Line[] }
+const setColors = ['#1a4f8b', '#c4512c', '#2f7d4a', '#7a4ea3', '#0e7490', '#a16207', '#9d3b32', '#3f6212', '#9d174d', '#365314']
+
+type Payload = { plan: { id: string; title: string; startDate: string; days: number; startAmount: number }; sets: { name: string }[]; lines: Line[] }
 type SearchRow = { id: string; bookingDate: string; description: string; provider: string; currency: string; amount: number; chfAmount: number | null }
 
 export function PlanPage() {
@@ -76,6 +79,7 @@ export function PlanPage() {
 
   const lines = applySort(data?.lines || [], lineSort.sort, lineSort.dir, (line) => {
     if (lineSort.sort === 'description') return line.description
+    if (lineSort.sort === 'setName') return line.setName || ''
     if (lineSort.sort === 'budget') return Number(line.chfAmount)
     if (lineSort.sort === 'actual') return line.actualChf == null ? null : Number(line.actualChf)
     if (lineSort.sort === 'budgetBalance') return Number(line.runningBudget)
@@ -113,14 +117,29 @@ export function PlanPage() {
       </div>
       <Banner error={error} note={note} />
       <p className="muted">A card payment such as Liberty is the amount that leaves the bank. An entry set to Paid with Liberty stays in this list and is left out of the balance and the chart, because that money is already inside the Liberty payment. Match links the card payment to the bank debit, and the cell row to the card purchase. Create the list again after choosing Paid with. Anything the app cannot recognise can be chosen by hand. Change sets another budget amount for this row only, when this time is different. Remove leaves a row out of this list when it does not apply this time. The budget entry stays for the next list.</p>
-      <BalanceChart startDate={data.plan.startDate} days={data.plan.days} startAmount={data.plan.startAmount} lines={data.lines.filter((line) => line.countsInBalance)} />
+      {(data.sets || []).length > 1 ? (
+        <BalanceChart
+          startDate={data.plan.startDate}
+          days={data.plan.days}
+          startAmount={data.plan.startAmount}
+          series={(data.sets || []).map((set, index) => ({
+            name: set.name,
+            color: setColors[index % setColors.length],
+            lines: data.lines.filter((line) => line.countsInBalance && line.setName === set.name),
+          }))}
+        />
+      ) : (
+        <BalanceChart startDate={data.plan.startDate} days={data.plan.days} startAmount={data.plan.startAmount} lines={data.lines.filter((line) => line.countsInBalance)} />
+      )}
       <section id="plan-lines" className="stack">
       <h2>The list</h2>
+      {(data.sets || []).length > 1 && <p className="muted">Each color is one budget set. A row’s balance belongs to that set only.</p>}
       <div className="card table-wrap">
         <table>
           <thead>
             <tr>
               <SortHeader label="Date" column="dueDate" first="asc" {...lineSort} />
+              {(data.sets || []).length > 0 && <SortHeader label="Budget set" column="setName" {...lineSort} />}
               <SortHeader label="Description" column="description" className="wrap" {...lineSort} />
               <SortHeader label="Budget" column="budget" first="desc" {...lineSort} />
               <SortHeader label="Actual" column="actual" first="desc" {...lineSort} />
@@ -133,6 +152,7 @@ export function PlanPage() {
             {lines.map((line) => (
               <tr key={line.id} className={[line.adjusted ? 'line-adjusted' : '', line.paidWith ? 'line-included' : ''].filter(Boolean).join(' ') || undefined}>
                 <td>{line.dueDate}</td>
+                {(data.sets || []).length > 0 && <td>{line.setName ? <span className="budget-name"><i className="legend-dot" style={{ background: setColors[(data.sets || []).findIndex((set) => set.name === line.setName) % setColors.length] }} />{line.setName}</span> : '—'}</td>}
                 <td className="wrap">
                   {line.description}
                   {line.paidWith ? <span className="tag">Paid with {line.paidWith}</span> : null}

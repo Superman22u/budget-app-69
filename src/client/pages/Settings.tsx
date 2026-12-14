@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import { api, today } from '../api'
 import { applySort } from '../sort'
-import { Banner, SortLink, useBusy, useColumnSort } from '../ui'
+import { Banner, SortHeader, SortLink, useBusy, useColumnSort } from '../ui'
 
 type Settings = {
   emailEnabled: boolean
@@ -21,6 +22,7 @@ export function SettingsPage() {
   const [name, setName] = useState('')
   const [notice, setNotice] = useState<{ section: 'categories' | 'family'; message: string } | null>(null)
   const noticeRef = useRef<HTMLDivElement>(null)
+  const location = useLocation()
   const { error, note, setNote, run } = useBusy()
   const rateSort = useColumnSort('asOf', 'desc')
   const categorySort = useColumnSort('name', 'asc')
@@ -30,6 +32,11 @@ export function SettingsPage() {
   function load() { return api<Settings>('/api/settings').then(setData) }
   useEffect(() => { load().catch((caught) => setNote(caught.message)) }, [])
   useEffect(() => { noticeRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, [notice])
+  useEffect(() => {
+    const id = location.hash.slice(1)
+    if (!id) return
+    document.getElementById(id)?.scrollIntoView({ block: 'start' })
+  }, [location.hash])
 
   function remove(section: 'categories' | 'family', path: string) {
     setNotice(null)
@@ -45,10 +52,18 @@ export function SettingsPage() {
 
   return (
     <div className="page">
-      <h1>Settings</h1>
+      <div className="spread">
+        <h1>Settings</h1>
+        <nav className="page-jump" aria-label="Settings sections">
+          <Link to="#settings-rates">Exchange rates</Link>
+          <Link to="#settings-categories">Categories</Link>
+          <Link to="#settings-family">Family</Link>
+          <Link to="#settings-rules">Category rules</Link>
+        </nav>
+      </div>
       <Banner error={error} note={note} />
       <p className="muted">{data?.emailEnabled ? 'Password reset email is switched on.' : 'Password reset email is not configured. An administrator can still set a new password under Users.'}</p>
-      <section className="card stack">
+      <section className="card stack" id="settings-rates">
         <h2>Exchange rates to CHF</h2>
         <p className="muted">Used when a budget line or an imported transaction is in EUR or USD and the file itself does not contain the bank’s rate. One euro at 0.95 means 1 EUR is 0.95 CHF.</p>
         <form className="grid-3" onSubmit={(event) => { event.preventDefault(); run(async () => { const result = await api<{ updatedTransactions: number }>('/api/rates', { method: 'POST', body: JSON.stringify({ currency, rateToChf: Number(rate), asOf }) }); setNote(`Rate saved. Updated ${result.updatedTransactions} transactions that had no CHF amount.`); await load() }) }}>
@@ -74,7 +89,7 @@ export function SettingsPage() {
           ))}
         </div>
       </section>
-      <section className="card stack">
+      <section className="card stack" id="settings-categories">
         <h2>Categories</h2>
         <p className="muted">A category stays while a budget entry, a saved list, or a transaction still uses it.</p>
         {notice?.section === 'categories' && <div ref={noticeRef}><Banner error={notice.message} /></div>}
@@ -83,17 +98,29 @@ export function SettingsPage() {
           <select value={kind} onChange={(event) => setKind(event.target.value)}><option value="spending">Spending</option><option value="budget">Budget</option></select>
           <button className="btn" type="submit">Add</button>
         </form>
-        {!!data?.categories.length && (
-          <div className="sort-row">
-            <SortLink label="Name" column="name" {...categorySort} />
-            <SortLink label="Kind" column="kind" {...categorySort} />
-          </div>
-        )}
-        <div className="stripes">
-          {applySort(data?.categories || [], categorySort.sort, categorySort.dir, (row) => categorySort.sort === 'kind' ? row.kind : row.name).map((row) => <div className="spread" key={row.id}><span>{row.name} <span className="tag">{row.kind}</span></span><button className="btn small danger" onClick={() => remove('categories', `/api/categories/${row.id}`)}>Delete</button></div>)}
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <SortHeader label="Name" column="name" {...categorySort} />
+                <SortHeader label="Kind" column="kind" {...categorySort} />
+                <th className="action"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {applySort(data?.categories || [], categorySort.sort, categorySort.dir, (row) => categorySort.sort === 'kind' ? row.kind : row.name).map((row) => (
+                <tr key={row.id}>
+                  <td>{row.name}</td>
+                  <td>{row.kind === 'budget' ? 'Budget' : 'Spending'}</td>
+                  <td className="action"><button className="btn small danger" type="button" onClick={() => remove('categories', `/api/categories/${row.id}`)}>Delete</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!data?.categories.length && <p className="empty muted">No categories yet.</p>}
         </div>
       </section>
-      <section className="card stack">
+      <section className="card stack" id="settings-family">
         <h2>Family</h2>
         <p className="muted">A name stays while a budget entry or a saved list still uses it.</p>
         {notice?.section === 'family' && <div ref={noticeRef}><Banner error={notice.message} /></div>}
@@ -110,7 +137,7 @@ export function SettingsPage() {
           {applySort(data?.family || [], familySort.sort, familySort.dir, (row) => row.name).map((row) => <div className="spread" key={row.id}><span>{row.name}</span><button className="btn small danger" onClick={() => remove('family', `/api/family/${row.id}`)}>Delete</button></div>)}
         </div>
       </section>
-      <section className="card stack">
+      <section className="card stack" id="settings-rules">
         <h2>Category rules</h2>
         <p className="muted">If a description contains the pattern, that category is suggested on import.</p>
         {!!data?.rules.length && (

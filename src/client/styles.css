@@ -2,7 +2,7 @@
   color: #15233b;
   background: #b9dcff;
   font-family: "Segoe UI", "Avenir Next", "Helvetica Neue", Ubuntu, Cantarell, sans-serif;
-  font-size: 16px;
+  font-size: 14px;
   line-height: 1.45;
   --ink: #15233b;
   --muted: #5c6b82;
@@ -46,7 +46,7 @@ h2 { font-size: 1.25rem; }
 .page > a:first-child + h1 {
   position: sticky; top: 0; left: 0; z-index: 3; background: #b9dcff; padding-top: 28px; padding-bottom: 12px;
 }
-#budget-entry-form, #budget-create, #budget-entries, #budget-sets, #budget-lists { scroll-margin-top: 180px; }
+#budget-entry-form, #budget-create, #budget-entries, #budget-sets, #budget-compare, #budget-lists { scroll-margin-top: 180px; }
 .topbar { display: none; }
 .bottom-nav { display: none; }
 
@@ -78,6 +78,9 @@ h2 { font-size: 1.25rem; }
 .btn.ghost { background: transparent; color: var(--blue); }
 .sidebar button { background: var(--accent); color: white; }
 .btn.small { min-height: 34px; padding: 6px 10px; }
+.btn.tiny { min-height: 24px; padding: 1px 7px; font-size: 0.78rem; line-height: 1.2; }
+td.schedule-cell { white-space: normal; }
+.entry-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .btn:disabled { opacity: 0.6; cursor: wait; }
 label.btn input { display: none; }
 
@@ -104,6 +107,7 @@ textarea { min-height: 80px; resize: vertical; }
 .section-jump a { background: var(--paper); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; color: var(--ink); }
 .section-jump a.active { background: var(--blue); color: white; border-color: var(--blue); }
 #plan-balance, #plan-lines { scroll-margin-top: 240px; }
+#settings-rates, #settings-categories, #settings-family, #settings-rules { scroll-margin-top: 180px; }
 
 .table-wrap { max-width: 100%; }
 table { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
@@ -113,6 +117,9 @@ th button, button.sort-link { background: none; border: 0; padding: 0; color: in
 th button:hover, button.sort-link:hover { color: var(--blue); }
 .sort-row { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; }
 td.wrap, th.wrap { white-space: normal; min-width: 180px; }
+td select, td input:not([type="checkbox"]) { min-height: 36px; padding: 6px 8px; line-height: 1.2; }
+th.action, td.action { width: 1%; white-space: nowrap; }
+td.person-cell select.person-pick { field-sizing: content; width: max-content; min-width: 9rem; max-width: none; }
 tr.entry-changed, tr.line-adjusted { background: #fff4d6; }
 tr.line-included { background: #e7eef6; }
 tr.line-included.line-adjusted { background: #fff4d6; }
@@ -126,6 +133,19 @@ tr.tx-hidden { background: #f4efe4; }
 .swatch { width: 22px; height: 0; border-top: 3px solid var(--blue); display: inline-block; }
 .swatch.budget { border-top-style: dashed; border-top-color: var(--accent); }
 .timeline-readout { margin: 0; }
+.timeline-readout.compare { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.timeline-readout.compare span { display: inline-flex; align-items: center; gap: 6px; }
+.legend-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+.budget-name { display: inline-flex; align-items: center; gap: 6px; }
+input.set-pick { width: auto; min-height: 0; }
+table.compare { width: max-content; min-width: 100%; }
+table.compare th, table.compare td { min-width: 168px; white-space: normal; }
+table.compare th:first-child, table.compare td:first-child { min-width: 200px; position: sticky; left: 0; background: var(--paper); }
+table.compare thead th:first-child { z-index: 4; }
+table.compare tbody td:first-child { z-index: 1; }
+table.compare td.compare-missing { background: #f6f1e4; }
+table.compare td.compare-diff { background: #fff4d6; }
+.compare-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .timeline-body { display: grid; grid-template-columns: 72px 1fr; grid-template-rows: 220px auto; column-gap: 8px; }
 .timeline-y { position: relative; grid-column: 1; grid-row: 1; }
 .timeline-y span { position: absolute; right: 0; transform: translateY(-50%); color: var(--muted); font-size: 0.78rem; font-variant-numeric: tabular-nums; }
@@ -148,6 +168,15 @@ tr.tx-hidden { background: #f4efe4; }
 .item-table tbody tr:hover { background: #d3ebf8; }
 .empty { padding: 28px 8px; text-align: center; }
 
+.swatch.pay { border-top-color: var(--red); }
+.month-readout { display: flex; flex-wrap: wrap; gap: 12px; align-items: baseline; }
+.month-chart { display: flex; align-items: stretch; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+.month-col { flex: 1 0 42px; display: flex; flex-direction: column; align-items: center; gap: 6px; min-height: 180px; background: none; border: 0; padding: 0; color: inherit; cursor: pointer; }
+.month-bars { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 3px; }
+.month-bars i { display: block; width: 14px; border-radius: 4px 4px 0 0; min-height: 0; }
+.month-bars i.pay { background: var(--red); }
+.month-bars i.in { background: var(--blue); }
+.month-col.active .month-bars i { outline: 2px solid var(--blue-deep); }
 .bar-row { display: grid; grid-template-columns: minmax(90px, 160px) 1fr auto; gap: 8px; align-items: center; margin: 6px 0; }
 .bar { background: var(--accent-soft); border-radius: 999px; height: 10px; overflow: hidden; }
 .bar span { display: block; height: 100%; background: var(--blue); }
@@ -180,8 +209,9 @@ dialog::backdrop { background: rgba(28, 36, 48, 0.35); }
   .page > h1:first-child,
   .page > .spread:first-child,
   .page > a:first-child + h1 { top: 70px; padding-top: 8px; }
-  #budget-entry-form, #budget-create, #budget-entries, #budget-sets, #budget-lists { scroll-margin-top: 280px; }
+  #budget-entry-form, #budget-create, #budget-entries, #budget-sets, #budget-compare, #budget-lists { scroll-margin-top: 280px; }
   #plan-balance, #plan-lines { scroll-margin-top: 320px; }
+  #settings-rates, #settings-categories, #settings-family, #settings-rules { scroll-margin-top: 280px; }
   .shell .banner.error { top: 72px; left: 14px; right: 14px; }
   .content:has(.banner.error) { padding-top: 0; }
   .content:has(.banner.error) .page > h1:first-child,

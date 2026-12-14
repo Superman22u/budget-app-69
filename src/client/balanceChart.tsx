@@ -38,7 +38,10 @@ function buildPoints(startDate: string, endDate: string, startAmount: number, li
   return points
 }
 
-export function BalanceChart({ startDate, days, startAmount, lines }: { startDate: string; days: number; startAmount: number; lines: ChartLine[] }) {
+type Series = { name: string; color: string; lines: ChartLine[] }
+
+export function BalanceChart({ startDate, days, startAmount, lines = [], series }: { startDate: string; days: number; startAmount: number; lines?: ChartLine[]; series?: Series[] }) {
+  if (series && series.length > 1) return <CompareChart startDate={startDate} days={days} startAmount={startAmount} series={series} />
   const endDate = addDays(startDate, Math.max(0, days - 1))
   const points = buildPoints(startDate, endDate, Number(startAmount), lines)
   const minX = Math.min(...points.map((point) => dayNumber(point.date)))
@@ -115,6 +118,83 @@ export function BalanceChart({ startDate, days, startAmount, lines }: { startDat
         </div>
       </div>
       <p className="muted">Move along the line to read the balance on a date. The solid line is the balance. The dashed line is the budget balance. After the last row the line stays level until the end of the list.</p>
+    </section>
+  )
+}
+
+function CompareChart({ startDate, days, startAmount, series }: { startDate: string; days: number; startAmount: number; series: Series[] }) {
+  const endDate = addDays(startDate, Math.max(0, days - 1))
+  const built = series.map((item) => ({ ...item, points: buildPoints(startDate, endDate, Number(startAmount), item.lines) }))
+  const dates = built.flatMap((item) => item.points.map((point) => dayNumber(point.date)))
+  const minX = Math.min(...dates)
+  const maxX = Math.max(...dates)
+  const span = Math.max(1, maxX - minX)
+  const values = built.flatMap((item) => item.points.map((point) => point.balance))
+  let minY = Math.min(...values)
+  let maxY = Math.max(...values)
+  if (minY === maxY) {
+    minY -= 1
+    maxY += 1
+  }
+  const pad = (maxY - minY) * 0.08
+  minY -= pad
+  maxY += pad
+  const xOf = (date: string) => ((dayNumber(date) - minX) / span) * 100
+  const yOf = (value: number) => 8 + ((maxY - value) / (maxY - minY)) * 84
+  const ticks = [0, 1, 2, 3].map((step) => maxY - ((maxY - minY) * step) / 3)
+  const labels = span === 0 ? [fromDay(minX)] : [0, 1, 2, 3].map((step) => fromDay(Math.round(minX + (span * step) / 3)))
+  const [activeDate, setActiveDate] = useState(endDate)
+  const shownDate = activeDate < startDate ? startDate : activeDate > endDate ? endDate : activeDate
+
+  function valueAt(points: Point[], date: string): number {
+    let value = Number(startAmount)
+    for (const point of points) {
+      if (point.date <= date) value = point.balance
+    }
+    return value
+  }
+
+  function choose(clientX: number, width: number, left: number) {
+    const ratio = width ? Math.min(1, Math.max(0, (clientX - left) / width)) : 0
+    setActiveDate(fromDay(Math.round(minX + ratio * span)))
+  }
+
+  return (
+    <section className="card stack timeline" id="plan-balance">
+      <div className="spread">
+        <h2>Balance over time</h2>
+        <div className="timeline-legend">
+          {built.map((item) => <span key={item.name}><i className="swatch" style={{ borderTopColor: item.color }} />{item.name}</span>)}
+        </div>
+      </div>
+      <div className="timeline-readout compare">
+        <strong>{shortDate(shownDate)}</strong>
+        {built.map((item) => <span key={item.name}><i className="legend-dot" style={{ background: item.color }} />{item.name} · {money(valueAt(item.points, shownDate))}</span>)}
+      </div>
+      <div className="timeline-body">
+        <div className="timeline-y">
+          {ticks.map((tick, index) => <span key={index} style={{ top: `${yOf(tick)}%` }}>{axisAmount(tick)}</span>)}
+        </div>
+        <div
+          className="timeline-plot"
+          onPointerMove={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect()
+            choose(event.clientX, rect.width, rect.left)
+          }}
+        >
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="timeline-svg" role="img" aria-label="Balance of each budget set over time">
+            {ticks.map((tick, index) => <line key={index} x1="0" x2="100" y1={yOf(tick)} y2={yOf(tick)} className="timeline-grid" />)}
+            {minY < 0 && maxY > 0 && <line x1="0" x2="100" y1={yOf(0)} y2={yOf(0)} className="timeline-zero" />}
+            {built.map((item) => <polyline key={item.name} points={item.points.map((point) => `${xOf(point.date)},${yOf(point.balance)}`).join(' ')} className="timeline-line" style={{ stroke: item.color }} />)}
+          </svg>
+          <span className="timeline-guide" style={{ left: `${xOf(shownDate)}%` }} />
+          {built.map((item) => <span key={item.name} className="timeline-dot" style={{ left: `${xOf(shownDate)}%`, top: `${yOf(valueAt(item.points, shownDate))}%`, background: item.color }} />)}
+        </div>
+        <div className="timeline-x">
+          {labels.map((label, index) => <span key={`${label}-${index}`}>{shortDate(label)}</span>)}
+        </div>
+      </div>
+      <p className="muted">Each color is one budget set. Move along the chart to read every balance on that date. A line stays level after its last row until the list ends.</p>
     </section>
   )
 }

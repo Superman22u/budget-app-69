@@ -58,8 +58,26 @@ const budgetSections = [
   ['budget-create', 'Create the budget list'],
   ['budget-entries', 'Entries'],
   ['budget-sets', 'Budget sets'],
+  ['budget-compare', 'Compare entries'],
   ['budget-lists', 'Saved lists'],
 ] as const
+
+const settingsSections = [
+  ['settings-rates', 'Exchange rates'],
+  ['settings-categories', 'Categories'],
+  ['settings-family', 'Family'],
+  ['settings-rules', 'Category rules'],
+] as const
+
+function SectionLinks({ sections, here, hash }: { sections: readonly (readonly [string, string])[]; here: boolean; hash: string }) {
+  return (
+    <div className="subnav">
+      {sections.map(([id, label]) => (
+        <Link key={id} to={here ? `#${id}` : `#${id}`} className={here && hash === `#${id}` ? 'active' : undefined}>{label}</Link>
+      ))}
+    </div>
+  )
+}
 
 function BudgetLinks({ here, onPlan, hash }: { here: boolean; onPlan: boolean; hash: string }) {
   return (
@@ -80,6 +98,7 @@ function BudgetLinks({ here, onPlan, hash }: { here: boolean; onPlan: boolean; h
 function Layout({ user, onLogout }: { user: User; onLogout: () => void }) {
   const location = useLocation()
   const budgetOpen = location.pathname === '/budget' || location.pathname.startsWith('/budget/')
+  const settingsOpen = location.pathname === '/settings'
   useLayoutEffect(() => {
     const content = document.querySelector<HTMLElement>('.content')
     if (!content) return
@@ -129,6 +148,7 @@ function Layout({ user, onLogout }: { user: User; onLogout: () => void }) {
           <Item to="/receipts">Receipts</Item>
           <Item to="/analysis">Analysis</Item>
           <Item to="/settings">Settings</Item>
+          {settingsOpen && <SectionLinks sections={settingsSections} here hash={location.hash} />}
           {user.role === 'admin' && <Item to="/admin">Users</Item>}
         </nav>
         <div className="who">

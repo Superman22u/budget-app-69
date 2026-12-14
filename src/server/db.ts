@@ -95,6 +95,15 @@ export async function migrate(): Promise<void> {
       await pool.query(`ALTER TABLE \`${table}\` ADD COLUMN paid_with VARCHAR(40) NULL`)
     }
   }
+  if (!(await columnExists('budget_plan_lines', 'set_name'))) {
+    await pool.query('ALTER TABLE budget_plan_lines ADD COLUMN set_name VARCHAR(200) NULL')
+  }
+  if (!(await columnExists('budget_plan_lines', 'entry_key'))) {
+    await pool.query('ALTER TABLE budget_plan_lines ADD COLUMN entry_key CHAR(36) NULL')
+  }
+  if (!(await columnExists('transactions', 'family_member'))) {
+    await pool.query('ALTER TABLE transactions ADD COLUMN family_member VARCHAR(120) NULL AFTER category')
+  }
   await moveRowsOntoBudgets()
 }
 

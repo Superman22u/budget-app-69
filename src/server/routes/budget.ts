@@ -65,6 +65,22 @@ function closeNumber(left: unknown, right: unknown): boolean {
   return Math.abs(Number(left) - Number(right)) < 0.0001
 }
 
+function sameEntryKey(row: EntryRow): string {
+  return `${blank(row.description).toLowerCase()}\u0001${blank(row.family_member).toLowerCase()}\u0001${row.direction}`
+}
+
+function byEntryPosition(left: EntryRow, right: EntryRow): number {
+  return day(left.first_pay_date).localeCompare(day(right.first_pay_date)) || Number(left.amount) - Number(right.amount) || left.id.localeCompare(right.id)
+}
+
+function entryMark(row: EntryRow): string {
+  return [day(row.first_pay_date), row.frequency, Number(row.occurrence_count ?? 0), day(row.until_date), Number(row.amount).toFixed(2), blank(row.currency).toUpperCase(), blank(row.paid_with), Number(row.inflation_percent), row.weekend_shift || 'keep', blank(row.contact_name).toLowerCase(), blank(row.category).toLowerCase()].join('|')
+}
+
+function entryFields(row: EntryRow): unknown[] {
+  return [row.first_pay_date, row.frequency, row.occurrence_count, row.until_date, row.description, row.contact_name, row.direction, row.amount, row.currency, row.exchange_rate, row.chf_amount, row.family_member, row.category, row.inflation_percent, row.weekend_shift || 'keep', row.paid_with, row.notes]
+}
+
 function sameSnapshot(row: EntryRow & SnapRow): boolean {
   return day(row.first_pay_date) === day(row.snap_first_pay_date)
     && row.frequency === row.snap_frequency
@@ -177,8 +193,10 @@ async function rememberCategory(userId: string, name: string | null) {
   await exec('INSERT IGNORE INTO categories (id, budget_id, name, kind) VALUES (?, ?, ?, ?)', [randomUUID(), userId, name, 'budget'])
 }
 
-const ENTRY_SQL = `SELECT id, first_pay_date, frequency, occurrence_count, until_date, description, contact_name, direction,
-  amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, weekend_shift, paid_with, notes FROM budget_entries`
+const ENTRY_COLUMNS = `id, first_pay_date, frequency, occurrence_count, until_date, description, contact_name, direction,
+  amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, weekend_shift, paid_with, notes`
+const ENTRY_SQL = `SELECT ${ENTRY_COLUMNS} FROM budget_entries`
+const SET_ENTRY_SQL = `SELECT ${ENTRY_COLUMNS} FROM budget_set_entries`
 
 export function registerBudget(app: FastifyInstance): void {
   app.get('/api/budget', async (request) => {
@@ -346,6 +364,145 @@ export function registerBudget(app: FastifyInstance): void {
     return { ok: true, name: set.name, entryCount: rows.length }
   })
 
+  app.post('/api/budget-sets/active', async (request) => {
+    const { budgetId } = await currentScope(request)
+    const active = await one<{ set_id: string; name: string }>('SELECT a.set_id, s.name FROM budget_active_sets a JOIN budget_sets s ON s.id = a.set_id WHERE a.budget_id = ?', [budgetId])
+    if (!active) throw new HttpError(400, 'No budget set is loaded')
+    const rows = await many<EntryRow>(`SELECT ${ENTRY_COLUMNS}, set_entry_id FROM budget_entries WHERE budget_id = ? ORDER BY first_pay_date, description`, [budgetId])
+    const kept: string[] = []
+    await withTx(async (conn) => {
+      for (const [index, row] of rows.entries()) {
+        const values = [row.first_pay_date, row.frequency, row.occurrence_count, row.until_date, row.description, row.contact_name, row.direction, row.amount, row.currency, row.exchange_rate, row.chf_amount, row.family_member, row.category, row.inflation_percent, row.weekend_shift || 'keep', row.paid_with, row.notes, index]
+        const [found] = await conn.query('SELECT id FROM budget_set_entries WHERE id = ? AND set_id = ?', [row.set_entry_id || '', active.set_id])
+        const existing = Array.isArray(found) && found.length > 0 && !kept.includes(String(row.set_entry_id))
+        if (existing) {
+          await conn.query(`UPDATE budget_set_entries SET first_pay_date=?, frequency=?, occurrence_count=?, until_date=?, description=?, contact_name=?, direction=?, amount=?, currency=?, exchange_rate=?, chf_amount=?, family_member=?, category=?, inflation_percent=?, weekend_shift=?, paid_with=?, notes=?, sort_order=? WHERE id=? AND set_id=?`, [...values, row.set_entry_id, active.set_id])
+          kept.push(String(row.set_entry_id))
+        } else {
+          const setEntryId = randomUUID()
+          await conn.query(`INSERT INTO budget_set_entries (id, set_id, first_pay_date, frequency, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, weekend_shift, paid_with, notes, sort_order)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [setEntryId, active.set_id, ...values])
+          await conn.query('UPDATE budget_entries SET set_entry_id = ? WHERE id = ? AND budget_id = ?', [setEntryId, row.id, budgetId])
+          kept.push(setEntryId)
+        }
+      }
+      if (kept.length) await conn.query('DELETE FROM budget_set_entries WHERE set_id = ? AND id NOT IN (?)', [active.set_id, kept])
+      else await conn.query('DELETE FROM budget_set_entries WHERE set_id = ?', [active.set_id])
+    })
+    return { ok: true, name: active.name, entryCount: rows.length }
+  })
+
+  app.get('/api/budget-sets/compare', async (request) => {
+    const { budgetId } = await currentScope(request)
+    const setIds = [...new Set(String((request.query as { ids?: unknown }).ids || '').split(',').map((id) => id.trim()).filter(Boolean))].slice(0, 12)
+    if (setIds.length < 2) throw new HttpError(400, 'Tick at least two budget sets')
+    const found = await many<{ id: string; name: string }>('SELECT id, name FROM budget_sets WHERE budget_id = ? AND id IN (?)', [budgetId, setIds])
+    if (found.length !== setIds.length) throw new HttpError(400, 'Choose budget sets from this budget')
+    const names = new Map(found.map((set) => [set.id, set.name]))
+    const rows = await many<EntryRow & { set_id: string }>(`SELECT set_id, ${ENTRY_COLUMNS} FROM budget_set_entries WHERE set_id IN (?)`, [setIds])
+    const grouped = new Map<string, Map<string, (EntryRow & { set_id: string })[]>>()
+    for (const setId of setIds) grouped.set(setId, new Map())
+    for (const row of rows) {
+      const key = sameEntryKey(row)
+      const bucket = grouped.get(row.set_id)
+      if (!bucket) continue
+      bucket.set(key, [...(bucket.get(key) || []), row])
+    }
+    for (const bucket of grouped.values()) {
+      for (const list of bucket.values()) list.sort(byEntryPosition)
+    }
+    const keys = [...new Set(rows.map((row) => sameEntryKey(row)))]
+    keys.sort((left, right) => left.localeCompare(right, 'de'))
+    return {
+      sets: setIds.map((id) => ({ id, name: names.get(id) || id })),
+      rows: keys.map((key) => {
+        const slotCount = Math.max(...setIds.map((setId) => grouped.get(setId)?.get(key)?.length || 0))
+        return Array.from({ length: slotCount }, (_, slot) => {
+          const present = setIds.map((setId) => grouped.get(setId)?.get(key)?.[slot] || null)
+          const sample = present.find((entry) => entry)
+          const marks = present.map((entry) => entry ? entryMark(entry) : null)
+          const marksDiffer = new Set(marks.filter((mark) => mark)).size > 1
+          const source = present.find((entry) => entry) || null
+          return {
+            description: sample?.description || '',
+            familyMember: sample?.family_member || null,
+            direction: sample?.direction || 'expense',
+            cells: present.map((entry, index) => ({
+              setId: setIds[index],
+              entryId: entry?.id || null,
+              sourceEntryId: entry ? null : source?.id || null,
+              sourceSetName: entry ? null : (source ? names.get(source.set_id) || null : null),
+              amount: entry ? Number(entry.amount) : null,
+              currency: entry?.currency || null,
+              chfAmount: entry ? Number(entry.chf_amount) : null,
+              direction: entry?.direction || null,
+              schedule: entry ? frequencyLabel(toEntry(entry)) : null,
+              firstPayDate: entry ? day(entry.first_pay_date) : null,
+              contactName: entry?.contact_name || null,
+              category: entry?.category || null,
+              paidWith: entry ? cardAccount(entry.paid_with) : null,
+              inflationPercent: entry ? Number(entry.inflation_percent) : null,
+              differs: Boolean(entry && marksDiffer),
+            })),
+          }
+        })
+      }).flat(),
+    }
+  })
+
+  app.post('/api/budget-sets/:id/entries', async (request) => {
+    const { budgetId } = await currentScope(request)
+    const { id } = request.params as { id: string }
+    const sourceId = String((request.body as { sourceEntryId?: unknown }).sourceEntryId || '')
+    const target = await one<{ name: string }>('SELECT name FROM budget_sets WHERE id = ? AND budget_id = ?', [id, budgetId])
+    if (!target) throw new HttpError(404, 'Budget set not found')
+    const source = await one<EntryRow & { set_id: string }>(`SELECT e.set_id, ${ENTRY_COLUMNS.split(',').map((column) => `e.${column.trim()}`).join(', ')} FROM budget_set_entries e JOIN budget_sets s ON s.id = e.set_id WHERE e.id = ? AND s.budget_id = ?`, [sourceId, budgetId])
+    if (!source) throw new HttpError(404, 'That entry is not in a budget set')
+    if (source.set_id === id) throw new HttpError(400, 'This set already has that entry')
+    const fields = entryFields(source)
+    let loaded = false
+    await withTx(async (conn) => {
+      const [orderRows] = await conn.query('SELECT COALESCE(MAX(sort_order), -1) + 1 AS nextOrder FROM budget_set_entries WHERE set_id = ?', [id])
+      const nextOrder = Array.isArray(orderRows) && orderRows[0] ? Number((orderRows[0] as { nextOrder: number }).nextOrder) : 0
+      const setEntryId = randomUUID()
+      await conn.query(`INSERT INTO budget_set_entries (id, set_id, first_pay_date, frequency, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, weekend_shift, paid_with, notes, sort_order)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [setEntryId, id, ...fields, nextOrder])
+      const [activeRows] = await conn.query('SELECT set_id FROM budget_active_sets WHERE budget_id = ?', [budgetId])
+      const activeId = Array.isArray(activeRows) && activeRows[0] ? String((activeRows[0] as { set_id: string }).set_id) : ''
+      if (activeId !== id) return
+      loaded = true
+      const [lives] = await conn.query(`SELECT id FROM budget_entries WHERE budget_id = ? AND set_entry_id IS NULL AND LOWER(TRIM(description)) = ? AND direction = ? AND LOWER(TRIM(IFNULL(family_member, ''))) = ? ORDER BY created_at LIMIT 1`, [budgetId, blank(source.description).toLowerCase(), source.direction, blank(source.family_member).toLowerCase()])
+      const liveId = Array.isArray(lives) && lives[0] ? String((lives[0] as { id: string }).id) : ''
+      if (liveId) {
+        await conn.query(`UPDATE budget_entries SET first_pay_date=?, frequency=?, occurrence_count=?, until_date=?, description=?, contact_name=?, direction=?, amount=?, currency=?, exchange_rate=?, chf_amount=?, family_member=?, category=?, inflation_percent=?, weekend_shift=?, paid_with=?, notes=?, set_entry_id=? WHERE id=? AND budget_id=?`, [...fields, setEntryId, liveId, budgetId])
+      } else {
+        await conn.query(`INSERT INTO budget_entries (id, budget_id, first_pay_date, frequency, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, weekend_shift, paid_with, notes, set_entry_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [randomUUID(), budgetId, ...fields, setEntryId])
+      }
+    })
+    return { name: target.name, description: source.description, loaded }
+  })
+
+  app.delete('/api/budget-sets/:id/entries/:entryId', async (request) => {
+    const { budgetId } = await currentScope(request)
+    const { id, entryId } = request.params as { id: string; entryId: string }
+    const target = await one<{ name: string }>('SELECT name FROM budget_sets WHERE id = ? AND budget_id = ?', [id, budgetId])
+    if (!target) throw new HttpError(404, 'Budget set not found')
+    const entry = await one<{ description: string }>('SELECT description FROM budget_set_entries WHERE id = ? AND set_id = ?', [entryId, id])
+    if (!entry) throw new HttpError(404, 'That entry is not in this set')
+    let loaded = false
+    await withTx(async (conn) => {
+      const [activeRows] = await conn.query('SELECT set_id FROM budget_active_sets WHERE budget_id = ?', [budgetId])
+      const activeId = Array.isArray(activeRows) && activeRows[0] ? String((activeRows[0] as { set_id: string }).set_id) : ''
+      if (activeId === id) {
+        loaded = true
+        await conn.query('DELETE FROM budget_entries WHERE budget_id = ? AND set_entry_id = ?', [budgetId, entryId])
+      }
+      await conn.query('DELETE FROM budget_set_entries WHERE id = ? AND set_id = ?', [entryId, id])
+    })
+    return { name: target.name, description: entry.description, loaded }
+  })
+
   app.post('/api/budget/:id/undo', async (request) => {
     const { user, budgetId } = await currentScope(request)
     const { id } = request.params as { id: string }
@@ -405,20 +562,38 @@ export function registerBudget(app: FastifyInstance): void {
     if (!Number.isInteger(days) || days < 1 || days > 3650) throw new HttpError(400, 'Days should be between 1 and 3650')
     const startAmount = Number(body.startAmount)
     if (!Number.isFinite(startAmount)) throw new HttpError(400, 'Starting amount is required')
-    const title = String(body.title || `Budget from ${startDate}`).trim().slice(0, 200)
-    const rows = await many<EntryRow>(`${ENTRY_SQL} WHERE budget_id = ?`, [budgetId])
+    const setIds = [...new Set((Array.isArray(body.setIds) ? body.setIds : []).map(String))].slice(0, 12)
     const windowEnd = addDays(startDate, days)
-    const drafts = rows.flatMap((row) => expandEntry(toEntry(row), startDate, windowEnd)).sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.description.localeCompare(b.description))
+    const sources: { name: string | null; rows: EntryRow[] }[] = []
+    if (setIds.length) {
+      for (const setId of setIds) {
+        const set = await one<{ name: string }>('SELECT name FROM budget_sets WHERE id = ? AND budget_id = ?', [setId, budgetId])
+        if (!set) throw new HttpError(400, 'Choose budget sets from this budget')
+        const rows = await many<EntryRow>(`${SET_ENTRY_SQL} WHERE set_id = ? ORDER BY sort_order, description`, [setId])
+        if (!rows.length) throw new HttpError(400, `“${set.name}” has no entries`)
+        sources.push({ name: set.name, rows })
+      }
+    } else {
+      sources.push({ name: null, rows: await many<EntryRow>(`${ENTRY_SQL} WHERE budget_id = ?`, [budgetId]) })
+    }
+    const title = String(body.title || (sources.length > 1 ? sources.map((source) => source.name).join(' · ') : `Budget from ${startDate}`)).trim().slice(0, 200)
     const planId = randomUUID()
     await exec('INSERT INTO budget_plans (id, budget_id, title, start_date, days, start_amount) VALUES (?, ?, ?, ?, ?, ?)', [planId, budgetId, title, startDate, days, round2(startAmount)])
-    for (const line of drafts) {
-      await exec(`INSERT INTO budget_plan_lines (id, plan_id, budget_entry_id, due_date, description, contact_name, direction, currency, amount, exchange_rate, chf_amount, family_member, category, paid_with)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
-        randomUUID(), planId, line.budgetEntryId, line.dueDate, line.description, line.contactName, line.direction, line.currency, line.amount, line.exchangeRate, line.chfAmount, line.familyMember, line.category, line.paidWith,
-      ])
+    let lineCount = 0
+    for (const [index, source] of sources.entries()) {
+      if (source.name) await exec('INSERT INTO budget_plan_sets (plan_id, name, sort_order) VALUES (?, ?, ?)', [planId, source.name, index])
+      for (const row of source.rows) {
+        for (const line of expandEntry(toEntry(row), startDate, windowEnd)) {
+          await exec(`INSERT INTO budget_plan_lines (id, plan_id, budget_entry_id, due_date, description, contact_name, direction, currency, amount, exchange_rate, chf_amount, family_member, category, paid_with, set_name, entry_key)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+            randomUUID(), planId, source.name ? null : line.budgetEntryId, line.dueDate, line.description, line.contactName, line.direction, line.currency, line.amount, line.exchangeRate, line.chfAmount, line.familyMember, line.category, line.paidWith, source.name, source.name ? row.id : null,
+          ])
+          lineCount += 1
+        }
+      }
     }
     reply.code(201)
-    return { id: planId, lines: drafts.length }
+    return { id: planId, lines: lineCount }
   })
 
   app.get('/api/budget-plans/:id', async (request) => {
@@ -446,10 +621,10 @@ export function registerBudget(app: FastifyInstance): void {
     sheet.addRow(['Days', payload.plan.days])
     sheet.addRow(['Starting CHF', payload.plan.startAmount])
     sheet.addRow([])
-    const header = sheet.addRow(['Date', 'Description', 'Contact', 'For', 'Category', 'Direction', 'Paid with', 'Currency', 'Amount', 'Exchange rate', 'Budget CHF', 'Actual CHF', 'Budget balance', 'Balance with actuals'])
+    const header = sheet.addRow(['Date', 'Budget set', 'Description', 'Contact', 'For', 'Category', 'Direction', 'Paid with', 'Currency', 'Amount', 'Exchange rate', 'Budget CHF', 'Actual CHF', 'Budget balance', 'Balance with actuals'])
     header.font = { bold: true }
     for (const line of payload.lines) {
-      sheet.addRow([line.dueDate, line.description, line.contactName, line.familyMember, line.category, line.direction, line.paidWith || 'Bank account', line.currency, line.amount, line.exchangeRate, line.chfAmount, line.actualChf, line.countsInBalance ? line.runningBudget : null, line.countsInBalance ? line.runningActual : null])
+      sheet.addRow([line.dueDate, line.setName, line.description, line.contactName, line.familyMember, line.category, line.direction, line.paidWith || 'Bank account', line.currency, line.amount, line.exchangeRate, line.chfAmount, line.actualChf, line.countsInBalance ? line.runningBudget : null, line.countsInBalance ? line.runningActual : null])
     }
     fitSheet(sheet)
     const buffer = await workbook.xlsx.writeBuffer()
@@ -565,7 +740,9 @@ async function loadPlan(userId: string, planId: string, role = 'user') {
     family_member: string | null
     category: string | null
     paid_with: string | null
-  }>('SELECT id, budget_entry_id, due_date, description, contact_name, direction, currency, amount, exchange_rate, chf_amount, adjusted_amount, actual_chf, family_member, category, paid_with FROM budget_plan_lines WHERE plan_id = ? ORDER BY due_date, description', [planId])
+    set_name: string | null
+    entry_key: string | null
+  }>('SELECT id, budget_entry_id, due_date, description, contact_name, direction, currency, amount, exchange_rate, chf_amount, adjusted_amount, actual_chf, family_member, category, paid_with, set_name, entry_key FROM budget_plan_lines WHERE plan_id = ? ORDER BY due_date, description, set_name', [planId])
   const links = await many<{ plan_line_id: string; id: string; booking_date: string; description: string; amount: number; currency: string; chf_amount: number | null; provider: string }>(`SELECT b.plan_line_id, t.id, t.booking_date, t.description, t.amount, t.currency, t.chf_amount, t.provider FROM budget_links b JOIN transactions t ON t.id = b.transaction_id WHERE b.plan_id = ?${hiddenSql(role, 't.hidden')}`, [planId])
   const byLine = new Map<string, typeof links>()
   for (const link of links) byLine.set(link.plan_line_id, [...(byLine.get(link.plan_line_id) || []), link])
@@ -574,8 +751,8 @@ async function loadPlan(userId: string, planId: string, role = 'user') {
   const cardSpend = await many<{ id: string; provider: string; booking_date: string; description: string; chf: number | null }>(`SELECT t.id, t.provider, t.booking_date, t.description, COALESCE(t.chf_amount, IF(t.currency = 'CHF', t.amount, NULL)) AS chf
     FROM transactions t
     WHERE t.budget_id = ? AND t.source_kind = 'creditcard' AND t.booking_date >= ? AND t.booking_date < ?${hiddenSql(role, 't.hidden')}`, [userId, planStart, planEnd])
-  let runningBudget = Number(plan.start_amount)
-  let runningActual = Number(plan.start_amount)
+  const planSets = await many<{ name: string }>('SELECT name FROM budget_plan_sets WHERE plan_id = ? ORDER BY sort_order, name', [planId])
+  const runningBySet = new Map<string, { budget: number; actual: number }>()
   const mapped = lines.map((line) => {
     const originalAmount = Number(line.amount)
     const originalChf = Number(line.chf_amount)
@@ -585,13 +762,17 @@ async function loadPlan(userId: string, planId: string, role = 'user') {
     const actual = line.actual_chf == null ? null : Number(line.actual_chf)
     const paidWith = cardAccount(line.paid_with)
     const countsInBalance = !paidWith
+    const setKey = line.set_name || ''
+    const running = runningBySet.get(setKey) || { budget: Number(plan.start_amount), actual: Number(plan.start_amount) }
     if (countsInBalance) {
-      runningBudget = round2(runningBudget + chf)
-      runningActual = round2(runningActual + (actual == null ? chf : actual))
+      running.budget = round2(running.budget + chf)
+      running.actual = round2(running.actual + (actual == null ? chf : actual))
+      runningBySet.set(setKey, running)
     }
     return {
       id: line.id,
       budgetEntryId: line.budget_entry_id,
+      entryKey: line.entry_key,
       dueDate: String(line.due_date).slice(0, 10),
       description: line.description,
       contactName: line.contact_name,
@@ -608,8 +789,9 @@ async function loadPlan(userId: string, planId: string, role = 'user') {
       paidWith,
       settlementCard: settlementCard(line.description, line.contact_name, line.paid_with),
       countsInBalance,
-      runningBudget,
-      runningActual,
+      setName: line.set_name,
+      runningBudget: running.budget,
+      runningActual: running.actual,
       links: (byLine.get(line.id) || []).map((link) => ({
         id: link.id,
         bookingDate: String(link.booking_date).slice(0, 10),
@@ -625,15 +807,15 @@ async function loadPlan(userId: string, planId: string, role = 'user') {
   })
   const byEntry = new Map<string, typeof mapped>()
   for (const line of mapped) {
-    const key = line.budgetEntryId || line.id
+    const key = `${line.setName || ''}:${line.budgetEntryId || line.entryKey || line.id}`
     byEntry.set(key, [...(byEntry.get(key) || []), line])
   }
   for (const line of mapped) {
     if (!line.settlementCard) continue
-    const group = [...(byEntry.get(line.budgetEntryId || line.id) || [])].sort((left, right) => left.dueDate.localeCompare(right.dueDate) || left.id.localeCompare(right.id))
+    const group = [...(byEntry.get(`${line.setName || ''}:${line.budgetEntryId || line.entryKey || line.id}`) || [])].sort((left, right) => left.dueDate.localeCompare(right.dueDate) || left.id.localeCompare(right.id))
     const index = group.findIndex((item) => item.id === line.id)
     const end = group[index + 1]?.dueDate || planEnd
-    const parts = mapped.filter((item) => item.paidWith === line.settlementCard && item.dueDate >= line.dueDate && item.dueDate < end)
+    const parts = mapped.filter((item) => item.setName === line.setName && item.paidWith === line.settlementCard && item.dueDate >= line.dueDate && item.dueDate < end)
     line.parts = parts.map((item) => ({ description: item.description, chfAmount: item.chfAmount }))
     const linked = new Set(parts.flatMap((item) => item.links.map((link) => link.id)))
     const partTokens = parts.flatMap((item) => item.description.toLowerCase().split(/[^a-z0-9äöüéèàáâêîôû]+/i).filter((word) => word.length >= 4))
@@ -649,6 +831,7 @@ async function loadPlan(userId: string, planId: string, role = 'user') {
   }
   return {
     plan: { id: plan.id, title: plan.title, startDate: planStart, days: Number(plan.days), startAmount: Number(plan.start_amount) },
-    lines: mapped.map(({ budgetEntryId: _budgetEntryId, settlementCard: _settlementCard, ...line }) => line),
+    sets: planSets.map((set) => ({ name: set.name })),
+    lines: mapped.map(({ budgetEntryId: _budgetEntryId, entryKey: _entryKey, settlementCard: _settlementCard, ...line }) => line),
   }
 }

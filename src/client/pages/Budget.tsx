@@ -30,6 +30,38 @@ type Entry = {
 type Plan = { id: string; title: string; startDate: string; days: number; startAmount: number }
 type BudgetSet = { id: string; name: string; createdAt: string; entryCount: number }
 type ActiveSet = { id: string; name: string } | null
+type CompareCell = {
+  setId: string
+  entryId: string | null
+  sourceEntryId: string | null
+  sourceSetName: string | null
+  amount: number | null
+  currency: string | null
+  chfAmount: number | null
+  direction: 'expense' | 'income' | null
+  schedule: string | null
+  firstPayDate: string | null
+  contactName: string | null
+  category: string | null
+  paidWith: string | null
+  inflationPercent: number | null
+  differs: boolean
+}
+type CompareRow = { description: string; familyMember: string | null; direction: 'expense' | 'income'; cells: CompareCell[] }
+type Compare = { sets: { id: string; name: string }[]; rows: CompareRow[] }
+
+function addSources(row: CompareRow): CompareCell[] {
+  const seen = new Set<string>()
+  const sources: CompareCell[] = []
+  for (const cell of row.cells) {
+    if (!cell.entryId) continue
+    const mark = [cell.amount, cell.currency, cell.schedule, cell.firstPayDate, cell.paidWith, cell.inflationPercent, cell.contactName, cell.category].join('|')
+    if (seen.has(mark)) continue
+    seen.add(mark)
+    sources.push(cell)
+  }
+  return sources
+}
 
 const empty = {
   description: '', contactName: '', familyMember: '', category: '', direction: 'expense', firstPayDate: today(),
@@ -44,6 +76,10 @@ export function BudgetPage() {
   const [sets, setSets] = useState<BudgetSet[]>([])
   const [activeSet, setActiveSet] = useState<ActiveSet>(null)
   const [setName, setSetName] = useState('')
+  const [pickedSets, setPickedSets] = useState<string[]>([])
+  const [compare, setCompare] = useState<Compare | null>(null)
+  const [compareError, setCompareError] = useState('')
+  const [compareTick, setCompareTick] = useState(0)
   const [query, setQuery] = useState('')
   const [form, setForm] = useState({ ...empty })
   const [editing, setEditing] = useState<string | null>(null)
@@ -77,6 +113,20 @@ export function BudgetPage() {
     if (!id) return
     document.getElementById(id)?.scrollIntoView({ block: 'start' })
   }, [location.hash])
+  const pickedKey = pickedSets.join(',')
+  useEffect(() => {
+    let cancel = false
+    if (pickedSets.length < 2) {
+      setCompare(null)
+      setCompareError('')
+      return
+    }
+    setCompareError('')
+    api<Compare>(`/api/budget-sets/compare?ids=${pickedSets.map((id) => encodeURIComponent(id)).join(',')}`)
+      .then((data) => { if (!cancel) setCompare(data) })
+      .catch((caught) => { if (!cancel) setCompareError(caught instanceof Error ? caught.message : 'Could not compare the sets') })
+    return () => { cancel = true }
+  }, [pickedKey, compareTick])
 
   function edit(entry: Entry) {
     setEditing(entry.id)
@@ -108,6 +158,8 @@ export function BudgetPage() {
   const changedCount = entries.filter((entry) => entry.change).length
   const shownEntries = applySort(entries, entrySort.sort, entrySort.dir, (entry) => {
     if (entrySort.sort === 'description') return entry.description
+    if (entrySort.sort === 'contact') return entry.contactName || ''
+    if (entrySort.sort === 'category') return entry.category || ''
     if (entrySort.sort === 'family') return entry.familyMember || ''
     if (entrySort.sort === 'schedule') return `${frequencyRank[entry.frequency] ?? 9} ${entry.schedule}`
     if (entrySort.sort === 'amount') return entry.direction === 'expense' ? -Number(entry.chfAmount) : Number(entry.chfAmount)
@@ -137,6 +189,7 @@ export function BudgetPage() {
           <Link to="#budget-create">Create the budget list</Link>
           <Link to="#budget-entries">Entries</Link>
           <Link to="#budget-sets">Budget sets</Link>
+          <Link to="#budget-compare">Compare entries</Link>
           <Link to="#budget-lists">Saved lists</Link>
         </nav>
       </div>
@@ -232,7 +285,7 @@ export function BudgetPage() {
       <form className="card stack" id="budget-create" onSubmit={(event) => {
         event.preventDefault()
         run(async () => {
-          const created = await api<{ id: string; lines: number }>('/api/budget-plans', { method: 'POST', body: JSON.stringify({ ...plan, days: Number(plan.days), startAmount: Number(plan.startAmount) }) })
+          const created = await api<{ id: string; lines: number }>('/api/budget-plans', { method: 'POST', body: JSON.stringify({ ...plan, days: Number(plan.days), startAmount: Number(plan.startAmount), setIds: pickedSets }) })
           setNote(`Budget list created with ${created.lines} rows.`)
           window.location.href = `/budget/plans/${created.id}`
         })
@@ -247,8 +300,9 @@ export function BudgetPage() {
           <button className="btn secondary" type="button" onClick={() => setPlan({ ...plan, days: '180' })}>180 days</button>
           <button className="btn secondary" type="button" onClick={() => setPlan({ ...plan, days: '360' })}>360 days</button>
           <button className="btn secondary" type="button" onClick={() => setPlan({ ...plan, days: '720' })}>720 days</button>
-          <button className="btn" disabled={busy} type="submit">Create list</button>
+          <button className="btn" disabled={busy} type="submit">{pickedSets.length > 1 ? 'Compare sets' : 'Create list'}</button>
         </div>
+        {pickedSets.length > 0 && <p className="muted">This list uses {sets.filter((item) => pickedSets.includes(item.id)).map((item) => item.name).join(', ')}. Each ticked set keeps its own balance. Two or more are drawn in different colors.</p>}
       </form>
 
       <div className="card stack" id="budget-entries">
@@ -256,7 +310,16 @@ export function BudgetPage() {
           <h2>Entries</h2>
           <input placeholder="Search description, contact, person, category" value={query} onChange={(event) => { setQuery(event.target.value); load(event.target.value) }} />
         </div>
-        <p className="muted">{activeSet ? <>Loaded set: <strong>{activeSet.name}</strong>{changedCount ? ` · ${changedCount} ${changedCount === 1 ? 'entry is' : 'entries are'} changed` : ''}</> : 'No budget set is loaded.'}</p>
+        <div className="spread">
+          <p className="muted">{activeSet ? <>Loaded set: <strong>{activeSet.name}</strong>{changedCount ? ` · ${changedCount} ${changedCount === 1 ? 'entry is' : 'entries are'} changed` : ''}</> : 'No budget set is loaded.'}</p>
+          {activeSet && changedCount > 0 && <button className="btn" type="button" disabled={busy} onClick={() => run(async () => {
+            if (!confirm(`Update “${activeSet.name}” with the current entries? The saved set will match this list, and Undo will no longer be available.`)) return
+            const saved = await api<{ name: string; entryCount: number }>('/api/budget-sets/active', { method: 'POST' })
+            setOpen(false)
+            setNote(`Updated “${saved.name}” with ${saved.entryCount} ${saved.entryCount === 1 ? 'entry' : 'entries'}.`)
+            await load()
+          })}>Update this set</button>}
+        </div>
         {!entries.length && <p className="empty muted">No budget entries yet.</p>}
         <div className="table-wrap">
           <table>
@@ -264,28 +327,27 @@ export function BudgetPage() {
               <tr>
                 <SortHeader label="First date" column="firstPayDate" first="asc" {...entrySort} />
                 <SortHeader label="Description" column="description" className="wrap" {...entrySort} />
+                <SortHeader label="Contact" column="contact" {...entrySort} />
                 <SortHeader label="For" column="family" {...entrySort} />
+                <SortHeader label="Category" column="category" {...entrySort} />
                 <SortHeader label="Schedule" column="schedule" {...entrySort} />
                 <SortHeader label="Amount" column="amount" first="desc" {...entrySort} />
-                <th></th>
               </tr>
             </thead>
             <tbody>
               {shownEntries.map((entry) => (
                 <tr key={`${entry.change || 'same'}-${entry.id}`} className={entry.change === 'edited' ? 'entry-changed' : entry.change === 'added' ? 'entry-added' : entry.change === 'removed' ? 'entry-removed' : undefined}>
                   <td>{entry.firstPayDate}</td>
-                  <td className="wrap">{entry.description}{entry.contactName ? <div className="muted">{entry.contactName}</div> : null}{entry.category ? <span className="tag">{entry.category}</span> : null}{entry.paidWith ? <span className="tag">Paid with {entry.paidWith}</span> : null}{entry.change === 'edited' ? <span className="tag warn">Changed</span> : entry.change === 'added' ? <span className="tag">Added</span> : entry.change === 'removed' ? <span className="tag bad">Removed</span> : null}</td>
+                  <td className="wrap">{entry.description}{entry.paidWith ? <span className="tag">Paid with {entry.paidWith}</span> : null}{entry.change === 'edited' ? <span className="tag warn">Changed</span> : entry.change === 'added' ? <span className="tag">Added</span> : entry.change === 'removed' ? <span className="tag bad">Removed</span> : null}</td>
+                  <td>{entry.contactName}</td>
                   <td>{entry.familyMember}</td>
-                  <td>{entry.schedule}{entry.inflationPercent ? <div className="muted">+{entry.inflationPercent}% / year</div> : null}</td>
-                  <td className={entry.direction === 'expense' ? 'debit' : 'credit'}>
-                    {money(entry.direction === 'expense' ? -entry.amount : entry.amount, entry.currency)}
-                    {entry.currency !== 'CHF' && <div className="muted">{money(entry.direction === 'expense' ? -entry.chfAmount : entry.chfAmount)} · rate {entry.exchangeRate}</div>}
-                  </td>
-                  <td>
-                    <div className="row">
-                      {entry.change !== 'removed' && <button className="btn small secondary" type="button" onClick={() => edit(entry)}>Edit</button>}
-                      {entry.change !== 'removed' && <button className="btn small danger" type="button" onClick={() => run(async () => { if (!confirm('Delete this budget entry?')) return; await api(`/api/budget/${entry.id}`, { method: 'DELETE' }); await load() })}>Delete</button>}
-                      {entry.change && <button className="btn small" type="button" disabled={busy} onClick={() => run(async () => {
+                  <td>{entry.category}</td>
+                  <td className="schedule-cell">
+                    <div>{entry.schedule}{entry.inflationPercent ? <div className="muted">+{entry.inflationPercent}% / year</div> : null}</div>
+                    <div className="entry-actions">
+                      {entry.change !== 'removed' && <button className="btn tiny secondary" type="button" onClick={() => edit(entry)}>Edit</button>}
+                      {entry.change !== 'removed' && <button className="btn tiny danger" type="button" onClick={() => run(async () => { if (!confirm('Delete this budget entry?')) return; await api(`/api/budget/${entry.id}`, { method: 'DELETE' }); await load() })}>Delete</button>}
+                      {entry.change && <button className="btn tiny" type="button" disabled={busy} onClick={() => run(async () => {
                         if (entry.change === 'removed') await api(`/api/budget/removed/${entry.id}/restore`, { method: 'POST' })
                         else await api(`/api/budget/${entry.id}/undo`, { method: 'POST' })
                         setOpen(false)
@@ -293,6 +355,10 @@ export function BudgetPage() {
                         await load()
                       })}>Undo</button>}
                     </div>
+                  </td>
+                  <td className={entry.direction === 'expense' ? 'debit' : 'credit'}>
+                    {money(entry.direction === 'expense' ? -entry.amount : entry.amount, entry.currency)}
+                    {entry.currency !== 'CHF' && <div className="muted">{money(entry.direction === 'expense' ? -entry.chfAmount : entry.chfAmount)} · rate {entry.exchangeRate}</div>}
                   </td>
                 </tr>
               ))}
@@ -303,7 +369,7 @@ export function BudgetPage() {
 
       <div className="card stack" id="budget-sets">
         <h2>Budget sets</h2>
-        <p className="muted">Give this list of entries a name to keep a copy. Changing an entry afterwards leaves the saved set as it was. Loading a set replaces the entries shown here. Save the current entries under another name first if you want to keep those changes.</p>
+        <p className="muted">Give this list of entries a name to keep a copy. Changing an entry afterwards leaves the saved set as it was until you choose Update this set. That writes the current entries into the loaded set, and then the highlights and Undo are cleared. Save the current entries under another name first if you still want the previous copy. Loading a set replaces the entries shown here. Tick two or more sets to line them up under Compare entries. Compare sets above draws each set on the balance chart.</p>
         <form className="row" onSubmit={(event) => {
           event.preventDefault()
           run(async () => {
@@ -326,7 +392,10 @@ export function BudgetPage() {
         <div className="stripes">
           {shownSets.map((item) => (
             <div className="spread" key={item.id}>
-              <span>{item.name}<br /><span className="muted">{String(item.createdAt).slice(0, 16)} · {Number(item.entryCount)} entries</span></span>
+              <span className="row">
+                <input className="set-pick" type="checkbox" checked={pickedSets.includes(item.id)} aria-label={`Include ${item.name}`} onChange={() => setPickedSets((current) => current.includes(item.id) ? current.filter((id) => id !== item.id) : [...current, item.id])} />
+                <span>{item.name}<br /><span className="muted">{String(item.createdAt).slice(0, 16)} · {Number(item.entryCount)} entries</span></span>
+              </span>
               <span className="row">
                 <button className="btn small" type="button" disabled={busy} onClick={() => run(async () => {
                   if (!confirm(`Replace the current budget entries with “${item.name}”? Changes that are not saved as a set will be lost. Saved day-by-day lists stay.`)) return
@@ -338,6 +407,7 @@ export function BudgetPage() {
                 <button className="btn small danger" type="button" disabled={busy} onClick={() => run(async () => {
                   if (!confirm(`Delete the budget set “${item.name}”? The current budget entries stay.`)) return
                   await api(`/api/budget-sets/${item.id}`, { method: 'DELETE' })
+                  setPickedSets((current) => current.filter((id) => id !== item.id))
                   setNote(`Deleted budget set “${item.name}”.`)
                   await load()
                 })}>Delete</button>
@@ -345,6 +415,84 @@ export function BudgetPage() {
             </div>
           ))}
         </div>
+      </div>
+
+      <div className="card stack" id="budget-compare">
+        <h2>Compare entries</h2>
+        <p className="muted">Entries with the same description, for the same person, stay on one row. Add copies that entry into a set that does not have it. Remove takes it out of that set.</p>
+        {pickedSets.length < 2 && <p className="muted">Tick two or more budget sets.</p>}
+        {compareError && <p className="debit">{compareError}</p>}
+        {pickedSets.length > 1 && !compare && !compareError && <p className="muted">Loading the sets…</p>}
+        {compare && (
+          compare.rows.length ? (
+            <div className="table-wrap">
+              <table className="compare">
+                <thead>
+                  <tr>
+                    <th>Entry</th>
+                    {compare.sets.map((set) => <th key={set.id}>{set.name}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {compare.rows.map((row, rowIndex) => {
+                    const sources = addSources(row)
+                    return (
+                    <tr key={`${rowIndex}-${row.description}-${row.familyMember || ''}-${row.direction}`}>
+                      <td>
+                        <div className="compare-cell">
+                          <strong>{row.description}</strong>
+                          {row.familyMember && <span className="muted">{row.familyMember}</span>}
+                          {row.direction === 'income' && <span className="tag">Income</span>}
+                        </div>
+                      </td>
+                      {row.cells.map((cell) => {
+                        const setName = compare.sets.find((set) => set.id === cell.setId)?.name || 'this set'
+                        return (
+                          <td key={cell.setId} className={cell.entryId ? (cell.differs ? 'compare-diff' : undefined) : 'compare-missing'}>
+                            {cell.entryId ? (
+                              <div className="compare-cell">
+                                <strong className={cell.direction === 'expense' ? 'debit' : 'credit'}>{money(cell.direction === 'expense' ? -(cell.amount || 0) : cell.amount, cell.currency || 'CHF')}</strong>
+                                {cell.currency && cell.currency !== 'CHF' && <span className="muted">{money(cell.direction === 'expense' ? -(cell.chfAmount || 0) : cell.chfAmount)}</span>}
+                                <span className="muted">{cell.schedule}</span>
+                                <span className="muted">{cell.firstPayDate}{cell.inflationPercent ? ` · +${cell.inflationPercent}% / year` : ''}</span>
+                                {cell.contactName && <span className="muted">{cell.contactName}</span>}
+                                {cell.category && <span className="tag">{cell.category}</span>}
+                                {cell.paidWith && <span className="tag">Paid with {cell.paidWith}</span>}
+                                <button className="btn small danger" type="button" disabled={busy} onClick={() => run(async () => {
+                                  const loadedNote = activeSet?.id === cell.setId ? ' The current entries lose it too.' : ''
+                                  if (!confirm(`Remove “${row.description}” from “${setName}”?${loadedNote}`)) return
+                                  const saved = await api<{ name: string; description: string; loaded: boolean }>(`/api/budget-sets/${cell.setId}/entries/${cell.entryId}`, { method: 'DELETE' })
+                                  setNote(saved.loaded ? `Removed “${saved.description}” from “${saved.name}”, and from the current entries.` : `Removed “${saved.description}” from “${saved.name}”.`)
+                                  setCompareTick((tick) => tick + 1)
+                                  await load()
+                                })}>Remove</button>
+                              </div>
+                            ) : (
+                              <div className="compare-cell">
+                                {sources.map((source) => {
+                                  const sourceName = compare.sets.find((set) => set.id === source.setId)?.name || 'the other set'
+                                  return (
+                                    <button className="btn small" key={source.entryId} type="button" disabled={busy} onClick={() => run(async () => {
+                                      const saved = await api<{ name: string; description: string; loaded: boolean }>(`/api/budget-sets/${cell.setId}/entries`, { method: 'POST', body: JSON.stringify({ sourceEntryId: source.entryId }) })
+                                      setNote(saved.loaded ? `Added “${saved.description}” to “${saved.name}”, and to the current entries.` : `Added “${saved.description}” to “${saved.name}”.`)
+                                      setCompareTick((tick) => tick + 1)
+                                      await load()
+                                    })}>{sources.length > 1 ? `Add from ${sourceName}` : 'Add'}</button>
+                                  )
+                                })}
+                              </div>
+                            )}
+                          </td>
+                        )
+                      })}
+                    </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : <p className="muted">These sets have no entries.</p>
+        )}
       </div>
 
       <div className="card stack" id="budget-lists">

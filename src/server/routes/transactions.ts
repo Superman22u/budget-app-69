@@ -19,6 +19,7 @@ const SORTS: Record<string, string> = {
   provider: 'provider',
   sourceKind: 'source_kind',
   category: 'category',
+  familyMember: 'family_member',
   amount: 'amount',
   chfAmount: 'chf_amount',
   currency: 'currency',
@@ -45,6 +46,7 @@ type TxRow = {
   balance: number | null
   external_id: string | null
   category: string | null
+  family_member: string | null
   import_file: string | null
   hidden?: number | null
 }
@@ -69,6 +71,7 @@ function present(row: TxRow) {
     balance: row.balance == null ? null : Number(row.balance),
     externalId: row.external_id,
     category: row.category,
+    familyMember: row.family_member,
     importFile: row.import_file,
     hidden: Number(row.hidden) === 1,
   }
@@ -86,6 +89,8 @@ function filters(budgetId: string, role: string, query: Record<string, string | 
     where.push('provider = ?')
     params.push(query.provider)
   }
+  if (query.flow === 'expense') where.push('amount < 0')
+  else if (query.flow === 'income') where.push('amount > 0')
   if (query.category === '__none__') where.push('category IS NULL')
   else if (query.category) {
     where.push('category = ?')
@@ -101,9 +106,9 @@ function filters(budgetId: string, role: string, query: Record<string, string | 
   }
   const term = String(query.q || '').trim()
   if (term) {
-    where.push('(description LIKE ? OR details LIKE ? OR merchant LIKE ? OR account_ref LIKE ? OR card_ref LIKE ? OR import_file LIKE ? OR category LIKE ?)')
+    where.push('(description LIKE ? OR details LIKE ? OR merchant LIKE ? OR account_ref LIKE ? OR card_ref LIKE ? OR import_file LIKE ? OR category LIKE ? OR family_member LIKE ?)')
     const like = likeTerm(term)
-    params.push(like, like, like, like, like, like, like)
+    params.push(like, like, like, like, like, like, like, like)
   }
   return { where: where.join(' AND '), params }
 }
@@ -132,7 +137,8 @@ export function registerTransactions(app: FastifyInstance): void {
     const { user, budgetId } = await currentScope(request)
     const providers = await many<{ provider: string }>(`SELECT DISTINCT provider FROM transactions WHERE budget_id = ?${hiddenSql(user.role)} ORDER BY provider`, [budgetId])
     const categories = await many<{ name: string }>('SELECT name FROM categories WHERE budget_id = ? AND kind = ? ORDER BY name', [budgetId, 'spending'])
-    return { providers: providers.map((row) => row.provider), categories: categories.map((row) => row.name) }
+    const family = await many<{ name: string }>('SELECT name FROM family_members WHERE budget_id = ? ORDER BY name', [budgetId])
+    return { providers: providers.map((row) => row.provider), categories: categories.map((row) => row.name), family: family.map((row) => row.name) }
   })
 
   app.get('/api/transactions', async (request) => {
@@ -142,10 +148,8 @@ export function registerTransactions(app: FastifyInstance): void {
     const column = query.sort ? SORTS[query.sort] : ''
     const sort = column || 'booking_date'
     const direction = column ? (query.dir === 'asc' ? 'ASC' : 'DESC') : 'DESC'
-    const limit = Math.min(200, Math.max(1, Number(query.limit) || 80))
-    const offset = Math.max(0, Number(query.offset) || 0)
     const totalRow = await one<{ total: number }>(`SELECT COUNT(*) AS total FROM transactions WHERE ${where}`, params)
-    const rows = await many<TxRow>(`SELECT id, source_kind, provider, account_ref, card_ref, booking_date, value_date, description, details, merchant, currency, amount, chf_amount, exchange_rate, direction, balance, external_id, category, import_file, hidden FROM transactions WHERE ${where} ORDER BY ${sort} ${direction}, id DESC LIMIT ? OFFSET ?`, [...params, limit, offset])
+    const rows = await many<TxRow>(`SELECT id, source_kind, provider, account_ref, card_ref, booking_date, value_date, description, details, merchant, currency, amount, chf_amount, exchange_rate, direction, balance, external_id, category, family_member, import_file, hidden FROM transactions WHERE ${where} ORDER BY ${sort} ${direction}, id DESC`, params)
     return { total: Number(totalRow?.total || 0), rows: rows.map(present) }
   })
 
@@ -153,7 +157,7 @@ export function registerTransactions(app: FastifyInstance): void {
     const { user, budgetId } = await currentScope(request)
     const query = request.query as Record<string, string | undefined>
     const { where, params } = filters(budgetId, user.role, query)
-    const rows = await many<TxRow>(`SELECT id, source_kind, provider, account_ref, card_ref, booking_date, value_date, description, details, merchant, currency, amount, chf_amount, exchange_rate, direction, balance, external_id, category, import_file, hidden FROM transactions WHERE ${where} ORDER BY booking_date DESC, id DESC`, params)
+    const rows = await many<TxRow>(`SELECT id, source_kind, provider, account_ref, card_ref, booking_date, value_date, description, details, merchant, currency, amount, chf_amount, exchange_rate, direction, balance, external_id, category, family_member, import_file, hidden FROM transactions WHERE ${where} ORDER BY booking_date DESC, id DESC`, params)
     const workbook = new ExcelJS.Workbook()
     const sheet = workbook.addWorksheet('Transactions')
     sheet.columns = [
@@ -166,6 +170,7 @@ export function registerTransactions(app: FastifyInstance): void {
       { header: 'Account', key: 'accountRef', width: 24 },
       { header: 'Card', key: 'cardRef', width: 18 },
       { header: 'Category', key: 'category', width: 16 },
+      { header: 'For', key: 'familyMember', width: 16 },
       { header: 'Currency', key: 'currency', width: 12 },
       { header: 'Amount', key: 'amount', width: 14 },
       { header: 'CHF', key: 'chfAmount', width: 14 },
@@ -183,12 +188,14 @@ export function registerTransactions(app: FastifyInstance): void {
   app.patch('/api/transactions/:id', async (request) => {
     const { user, budgetId } = await currentScope(request)
     const { id } = request.params as { id: string }
-    const row = await one<TxRow>('SELECT id, source_kind, provider, account_ref, card_ref, booking_date, value_date, description, details, merchant, currency, amount, chf_amount, exchange_rate, direction, balance, external_id, category, import_file FROM transactions WHERE id = ? AND budget_id = ?', [id, budgetId])
+    const row = await one<TxRow>('SELECT id, source_kind, provider, account_ref, card_ref, booking_date, value_date, description, details, merchant, currency, amount, chf_amount, exchange_rate, direction, balance, external_id, category, family_member, import_file FROM transactions WHERE id = ? AND budget_id = ?', [id, budgetId])
     if (!row) throw new HttpError(404, 'Transaction not found')
-    const body = request.body as { category?: string | null; remember?: boolean; exchangeRate?: number | null; hidden?: boolean }
+    const body = request.body as { category?: string | null; familyMember?: string | null; remember?: boolean; exchangeRate?: number | null; hidden?: boolean }
     if ('hidden' in body && user.role !== 'admin') throw new HttpError(403, 'Administrator only')
     let category = row.category
     if ('category' in body) category = body.category ? String(body.category).slice(0, 80) : null
+    let familyMember = row.family_member
+    if ('familyMember' in body) familyMember = body.familyMember ? String(body.familyMember).trim().slice(0, 120) : null
     let exchangeRate = row.exchange_rate == null ? null : Number(row.exchange_rate)
     let chfAmount = row.chf_amount == null ? null : Number(row.chf_amount)
     if (body.exchangeRate != null && body.exchangeRate !== ('' as unknown)) {
@@ -197,7 +204,8 @@ export function registerTransactions(app: FastifyInstance): void {
       exchangeRate = rate
       chfAmount = round2(Number(row.amount) * rate)
     }
-    await exec('UPDATE transactions SET category = ?, exchange_rate = ?, chf_amount = ? WHERE id = ?', [category, exchangeRate, chfAmount, id])
+    await exec('UPDATE transactions SET category = ?, family_member = ?, exchange_rate = ?, chf_amount = ? WHERE id = ? AND budget_id = ?', [category, familyMember, exchangeRate, chfAmount, id, budgetId])
+    if (familyMember) await exec('INSERT IGNORE INTO family_members (id, budget_id, name) VALUES (?, ?, ?)', [randomUUID(), budgetId, familyMember])
     if ('hidden' in body) await exec('UPDATE transactions SET hidden = ? WHERE id = ? AND budget_id = ?', [body.hidden ? 1 : 0, id, budgetId])
     if (body.remember && category) {
       const pattern = (row.merchant || row.description).toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 80)
