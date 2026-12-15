@@ -111,7 +111,14 @@ function Layout({ user, onLogout }: { user: User; onLogout: () => void }) {
         return
       }
       const top = Number.parseFloat(getComputedStyle(head).top) || 0
-      content.style.setProperty('--pinned-top', `${Math.round(top + head.offsetHeight)}px`)
+      const pinned = Math.round(top + head.offsetHeight)
+      content.style.setProperty('--pinned-top', `${pinned}px`)
+      content.querySelectorAll<HTMLElement>('.card, section.stack').forEach((section) => {
+        const sectionHead = section.querySelector<HTMLElement>(':scope > h2, :scope > .spread')
+        if (!sectionHead) return
+        observer.observe(sectionHead)
+        section.style.setProperty('--table-top', `${pinned + sectionHead.offsetHeight}px`)
+      })
     }
     const schedule = () => {
       cancelAnimationFrame(frame)

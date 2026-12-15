@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { api, money, today } from '../api'
 import { applySort } from '../sort'
-import { Banner, SortHeader, SortLink, useBusy, useColumnSort } from '../ui'
+import { Banner, SortHeader, SortLink, useBusy, useColumnSort, useUser } from '../ui'
 
 type Entry = {
   id: string
   firstPayDate: string
   frequency: string
+  intervalCount: number
   occurrenceCount: number | null
   untilDate: string | null
   description: string
@@ -25,6 +26,7 @@ type Entry = {
   weekendShift: 'keep' | 'before' | 'after'
   paidWith: string | null
   change: 'edited' | 'added' | 'removed' | null
+  hidden?: boolean
 }
 
 type Plan = { id: string; title: string; startDate: string; days: number; startAmount: number }
@@ -65,10 +67,11 @@ function addSources(row: CompareRow): CompareCell[] {
 
 const empty = {
   description: '', contactName: '', familyMember: '', category: '', direction: 'expense', firstPayDate: today(),
-  frequency: 'monthly', endMode: 'open', occurrenceCount: '12', untilDate: '', amount: '', currency: 'CHF', exchangeRate: '', inflationPercent: '0', weekendShift: 'keep', paidWith: '', notes: '',
+  frequency: 'month', intervalCount: '1', endMode: 'open', occurrenceCount: '12', untilDate: '', amount: '', currency: 'CHF', exchangeRate: '', inflationPercent: '0', weekendShift: 'keep', paidWith: '', notes: '',
 }
 
 export function BudgetPage() {
+  const user = useUser()
   const [entries, setEntries] = useState<Entry[]>([])
   const [categories, setCategories] = useState<string[]>([])
   const [family, setFamily] = useState<string[]>([])
@@ -128,6 +131,21 @@ export function BudgetPage() {
     return () => { cancel = true }
   }, [pickedKey, compareTick])
 
+  function onImport(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    run(async () => {
+      const body = new FormData()
+      body.set('file', file)
+      const result = await api<{ added: number; skipped: number; duplicates: number; problems: string[] }>('/api/budget/import', { method: 'POST', body })
+      const already = result.duplicates ? ` ${result.duplicates} ${result.duplicates === 1 ? 'was' : 'were'} already in the list.` : ''
+      const problem = result.skipped ? ` ${result.skipped} ${result.skipped === 1 ? 'row was' : 'rows were'} skipped.${result.problems[0] ? ` ${result.problems[0]}` : ''}` : ''
+      setNote(`Added ${result.added} ${result.added === 1 ? 'entry' : 'entries'} from Excel.${already}${problem}`)
+      await load()
+    })
+  }
+
   function edit(entry: Entry) {
     setEditing(entry.id)
     setOpen(true)
@@ -140,6 +158,7 @@ export function BudgetPage() {
       direction: entry.direction,
       firstPayDate: entry.firstPayDate,
       frequency: entry.frequency,
+      intervalCount: String(entry.intervalCount || 1),
       endMode: entry.occurrenceCount ? 'count' : entry.untilDate ? 'until' : 'open',
       occurrenceCount: String(entry.occurrenceCount || 12),
       untilDate: entry.untilDate || '',
@@ -154,14 +173,23 @@ export function BudgetPage() {
   }
 
   const chfPreview = form.currency === 'CHF' ? Number(form.amount) : Number(form.amount) * Number(form.exchangeRate)
-  const frequencyRank: Record<string, number> = { once: 0, weekly: 1, biweekly: 2, monthly: 3, bimonthly: 4, quarterly: 5, semiannual: 6, yearly: 7 }
+  const frequencyRank = (entry: Entry): number => {
+    const count = Number(entry.intervalCount) || 1
+    if (entry.frequency === 'once') return 0
+    if (entry.frequency === 'asneeded') return 1
+    if (entry.frequency === 'day') return 10 + count
+    if (entry.frequency === 'week') return 100 + count * 7
+    if (entry.frequency === 'month') return 1000 + count * 30
+    if (entry.frequency === 'year') return 10000 + count * 365
+    return 9
+  }
   const changedCount = entries.filter((entry) => entry.change).length
   const shownEntries = applySort(entries, entrySort.sort, entrySort.dir, (entry) => {
     if (entrySort.sort === 'description') return entry.description
     if (entrySort.sort === 'contact') return entry.contactName || ''
     if (entrySort.sort === 'category') return entry.category || ''
     if (entrySort.sort === 'family') return entry.familyMember || ''
-    if (entrySort.sort === 'schedule') return `${frequencyRank[entry.frequency] ?? 9} ${entry.schedule}`
+    if (entrySort.sort === 'schedule') return `${String(frequencyRank(entry)).padStart(6, '0')} ${entry.schedule}`
     if (entrySort.sort === 'amount') return entry.direction === 'expense' ? -Number(entry.chfAmount) : Number(entry.chfAmount)
     return entry.firstPayDate
   })
@@ -183,6 +211,7 @@ export function BudgetPage() {
         <h1>Budget</h1>
         <div className="row">
           <a className="btn secondary" href="/api/budget/export">Excel</a>
+          <label className="btn secondary">Import Excel<input type="file" accept=".xlsx" onChange={(event) => onImport(event)} /></label>
           <button className="btn" type="button" onClick={() => { setEditing(null); setForm({ ...empty, firstPayDate: today() }); setOpen(true); setReveal((count) => count + 1) }}>Add entry</button>
         </div>
         <nav className="page-jump" aria-label="Budget sections">
@@ -198,7 +227,7 @@ export function BudgetPage() {
         <form className="card stack" id="budget-entry-form" ref={formRef} onSubmit={(event) => {
           event.preventDefault()
           run(async () => {
-            const body = { ...form, amount: Number(form.amount), exchangeRate: form.exchangeRate ? Number(form.exchangeRate) : null, occurrenceCount: Number(form.occurrenceCount), inflationPercent: Number(form.inflationPercent) }
+            const body = { ...form, amount: Number(form.amount), intervalCount: Number(form.intervalCount), exchangeRate: form.exchangeRate ? Number(form.exchangeRate) : null, occurrenceCount: Number(form.occurrenceCount), inflationPercent: Number(form.inflationPercent) }
             if (editing) await api(`/api/budget/${editing}`, { method: 'PUT', body: JSON.stringify(body) })
             else await api('/api/budget', { method: 'POST', body: JSON.stringify(body) })
             setOpen(false)
@@ -232,20 +261,27 @@ export function BudgetPage() {
                 <option value="Revolut">Revolut</option>
               </select>
             </label>
+          </div>
+          <div className="grid-3">
             <label className="field">First pay date<input type="date" value={form.firstPayDate} onChange={(event) => setForm({ ...form, firstPayDate: event.target.value })} required /></label>
             <label className="field">How often
               <select value={form.frequency} onChange={(event) => setForm({ ...form, frequency: event.target.value })}>
                 <option value="once">Once</option>
-                <option value="weekly">Weekly</option>
-                <option value="biweekly">Every 2 weeks</option>
-                <option value="monthly">Monthly</option>
-                <option value="bimonthly">Every 2 months</option>
-                <option value="quarterly">Quarterly</option>
-                <option value="semiannual">Every 6 months</option>
-                <option value="yearly">Yearly</option>
+                <option value="asneeded">As needed</option>
+                <option value="day">Day</option>
+                <option value="week">Week</option>
+                <option value="month">Month</option>
+                <option value="year">Year</option>
               </select>
             </label>
-            {form.frequency !== 'once' && (
+            {form.frequency !== 'once' && form.frequency !== 'asneeded' ? (
+              <label className="field">Every
+                <input type="number" min="1" max="365" value={form.intervalCount} onChange={(event) => setForm({ ...form, intervalCount: event.target.value })} required />
+              </label>
+            ) : <span />}
+          </div>
+          {form.frequency !== 'once' && form.frequency !== 'asneeded' && (
+            <div className="grid-3">
               <label className="field">If it falls on a weekend
                 <select value={form.weekendShift} onChange={(event) => setForm({ ...form, weekendShift: event.target.value })}>
                   <option value="keep">Keep that date</option>
@@ -253,26 +289,28 @@ export function BudgetPage() {
                   <option value="after">Pay the weekday after</option>
                 </select>
               </label>
-            )}
-            <label className="field">Ends
-              <select value={form.endMode} onChange={(event) => setForm({ ...form, endMode: event.target.value })}>
-                <option value="open">Keep going for the whole budget list</option>
-                <option value="count">A fixed number of times</option>
-                <option value="until">Until a date</option>
-              </select>
-            </label>
-            {form.endMode === 'count' && <label className="field">How many times<input type="number" min="1" value={form.occurrenceCount} onChange={(event) => setForm({ ...form, occurrenceCount: event.target.value })} /></label>}
-            {form.endMode === 'until' && <label className="field">Until<input type="date" value={form.untilDate} onChange={(event) => setForm({ ...form, untilDate: event.target.value })} /></label>}
+              <label className="field">Ends
+                <select value={form.endMode} onChange={(event) => setForm({ ...form, endMode: event.target.value })}>
+                  <option value="open">Keep going for the whole budget list</option>
+                  <option value="count">A fixed number of times</option>
+                  <option value="until">Until a date</option>
+                </select>
+              </label>
+              {form.endMode === 'count' && <label className="field">How many times<input type="number" min="1" value={form.occurrenceCount} onChange={(event) => setForm({ ...form, occurrenceCount: event.target.value })} /></label>}
+              {form.endMode === 'until' && <label className="field">Until<input type="date" value={form.untilDate} onChange={(event) => setForm({ ...form, untilDate: event.target.value })} /></label>}
+            </div>
+          )}
+          <div className="grid-3">
             <label className="field">Amount<input type="number" min="0.01" step="0.01" value={form.amount} onChange={(event) => setForm({ ...form, amount: event.target.value })} required /></label>
             <label className="field">Currency
               <input list="currencies" value={form.currency} onChange={(event) => setForm({ ...form, currency: event.target.value.toUpperCase() })} maxLength={3} />
             </label>
             <datalist id="currencies"><option value="CHF" /><option value="EUR" /><option value="USD" /></datalist>
+            <label className="field">Increase %<input type="number" min="0" step="0.1" value={form.inflationPercent} onChange={(event) => setForm({ ...form, inflationPercent: event.target.value })} /></label>
             {form.currency !== 'CHF' && <label className="field">CHF per 1 {form.currency || 'unit'}<input type="number" min="0" step="0.0001" value={form.exchangeRate} onChange={(event) => setForm({ ...form, exchangeRate: event.target.value })} required /></label>}
-            <label className="field">Yearly increase %<input type="number" min="0" step="0.1" value={form.inflationPercent} onChange={(event) => setForm({ ...form, inflationPercent: event.target.value })} /></label>
           </div>
           <p className="muted">{form.currency === 'CHF' ? money(Number(form.amount) || 0) : `${form.amount || 0} ${form.currency} · ${Number.isFinite(chfPreview) ? money(chfPreview) : 'CHF —'} · rate ${form.exchangeRate || '—'}`}</p>
-          <p className="muted">The increase applies on each anniversary of the first pay date and compounds. A car insurance of 100 with 5% becomes 105 the next year. A repeated payment that lands on Saturday or Sunday can move to Friday or Monday. The following payment still uses the original day.</p>
+          <p className="muted">Every 2 and Month repeats two months after the first pay date. As needed is added once to a budget list, on the first pay date, or on the list start if that date has passed. The increase applies on each anniversary of the first pay date and compounds. A car insurance of 100 with 5% becomes 105 the next year. A repeated payment that lands on Saturday or Sunday can move to Friday or Monday. The following payment still uses the original day.</p>
           {form.paidWith && <p className="muted">This stays in the list and is left out of the balance. The {form.paidWith} payment is the amount that leaves the bank. Create the budget list again after this choice.</p>}
           <label className="field">Notes<textarea value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} /></label>
           <div className="row">
@@ -320,6 +358,7 @@ export function BudgetPage() {
             await load()
           })}>Update this set</button>}
         </div>
+        {user.role === 'admin' && <p className="muted">Hide keeps an entry on your lists only. On a new budget list it is added once, as needed.</p>}
         {!entries.length && <p className="empty muted">No budget entries yet.</p>}
         <div className="table-wrap">
           <table>
@@ -336,9 +375,9 @@ export function BudgetPage() {
             </thead>
             <tbody>
               {shownEntries.map((entry) => (
-                <tr key={`${entry.change || 'same'}-${entry.id}`} className={entry.change === 'edited' ? 'entry-changed' : entry.change === 'added' ? 'entry-added' : entry.change === 'removed' ? 'entry-removed' : undefined}>
+                <tr key={`${entry.change || 'same'}-${entry.id}`} className={[entry.hidden ? 'tx-hidden' : '', entry.change === 'edited' ? 'entry-changed' : entry.change === 'added' ? 'entry-added' : entry.change === 'removed' ? 'entry-removed' : ''].filter(Boolean).join(' ') || undefined}>
                   <td>{entry.firstPayDate}</td>
-                  <td className="wrap">{entry.description}{entry.paidWith ? <span className="tag">Paid with {entry.paidWith}</span> : null}{entry.change === 'edited' ? <span className="tag warn">Changed</span> : entry.change === 'added' ? <span className="tag">Added</span> : entry.change === 'removed' ? <span className="tag bad">Removed</span> : null}</td>
+                  <td className="wrap">{entry.description}{entry.paidWith ? <span className="tag">Paid with {entry.paidWith}</span> : null}{entry.hidden ? <span className="tag">Hidden</span> : null}{entry.change === 'edited' ? <span className="tag warn">Changed</span> : entry.change === 'added' ? <span className="tag">Added</span> : entry.change === 'removed' ? <span className="tag bad">Removed</span> : null}</td>
                   <td>{entry.contactName}</td>
                   <td>{entry.familyMember}</td>
                   <td>{entry.category}</td>
@@ -347,6 +386,13 @@ export function BudgetPage() {
                     <div className="entry-actions">
                       {entry.change !== 'removed' && <button className="btn tiny secondary" type="button" onClick={() => edit(entry)}>Edit</button>}
                       {entry.change !== 'removed' && <button className="btn tiny danger" type="button" onClick={() => run(async () => { if (!confirm('Delete this budget entry?')) return; await api(`/api/budget/${entry.id}`, { method: 'DELETE' }); await load() })}>Delete</button>}
+                      {user.role === 'admin' && entry.change !== 'removed' && <label className="check hide-check"><input type="checkbox" checked={!!entry.hidden} disabled={busy} onChange={(event) => {
+                        const hidden = event.target.checked
+                        run(async () => {
+                          await api(`/api/budget/${entry.id}/hidden`, { method: 'POST', body: JSON.stringify({ hidden }) })
+                          await load()
+                        })
+                      }} /> Hide</label>}
                       {entry.change && <button className="btn tiny" type="button" disabled={busy} onClick={() => run(async () => {
                         if (entry.change === 'removed') await api(`/api/budget/removed/${entry.id}/restore`, { method: 'POST' })
                         else await api(`/api/budget/${entry.id}/undo`, { method: 'POST' })

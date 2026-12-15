@@ -25,6 +25,7 @@ type Line = {
   runningActual: number
   paidWith: string | null
   setName: string | null
+  asNeeded?: boolean
   countsInBalance: boolean
   parts: { description: string; chfAmount: number }[]
   otherCardChf: number | null
@@ -156,6 +157,7 @@ export function PlanPage() {
                 <td className="wrap">
                   {line.description}
                   {line.paidWith ? <span className="tag">Paid with {line.paidWith}</span> : null}
+                  {line.asNeeded ? <span className="tag">As needed</span> : null}
                   <div className="muted">{[line.contactName, line.familyMember, line.category].filter(Boolean).join(' · ')}</div>
                   {!!line.parts.length && line.parts.map((part, index) => <div className="muted" key={`${part.description}-${index}`}>Includes {part.description} · {money(part.chfAmount)}</div>)}
                   {line.otherCardChf != null && line.otherCardChf !== 0 && <div className="muted">Other card spending {money(line.otherCardChf)}</div>}

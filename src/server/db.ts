@@ -104,6 +104,24 @@ export async function migrate(): Promise<void> {
   if (!(await columnExists('transactions', 'family_member'))) {
     await pool.query('ALTER TABLE transactions ADD COLUMN family_member VARCHAR(120) NULL AFTER category')
   }
+  for (const table of ['budget_entries', 'budget_set_entries']) {
+    if (!(await columnExists(table, 'interval_count'))) {
+      await pool.query(`ALTER TABLE \`${table}\` ADD COLUMN interval_count INT NOT NULL DEFAULT 1 AFTER frequency`)
+    }
+    if (!(await columnExists(table, 'hidden'))) {
+      await pool.query(`ALTER TABLE \`${table}\` ADD COLUMN hidden TINYINT NOT NULL DEFAULT 0`)
+    }
+  }
+  if (!(await columnExists('budget_plan_lines', 'as_needed'))) {
+    await pool.query('ALTER TABLE budget_plan_lines ADD COLUMN as_needed TINYINT NOT NULL DEFAULT 0')
+  }
+  if (!(await columnExists('budget_plan_lines', 'hidden'))) {
+    await pool.query('ALTER TABLE budget_plan_lines ADD COLUMN hidden TINYINT NOT NULL DEFAULT 0')
+  }
+  for (const table of ['budget_entries', 'budget_set_entries']) {
+    await pool.query(`UPDATE \`${table}\` SET interval_count = CASE frequency WHEN 'biweekly' THEN 2 WHEN 'bimonthly' THEN 2 WHEN 'quarterly' THEN 3 WHEN 'semiannual' THEN 6 ELSE interval_count END WHERE frequency IN ('biweekly', 'bimonthly', 'quarterly', 'semiannual')`)
+    await pool.query(`UPDATE \`${table}\` SET frequency = CASE frequency WHEN 'weekly' THEN 'week' WHEN 'biweekly' THEN 'week' WHEN 'monthly' THEN 'month' WHEN 'bimonthly' THEN 'month' WHEN 'quarterly' THEN 'month' WHEN 'semiannual' THEN 'month' WHEN 'yearly' THEN 'year' ELSE frequency END WHERE frequency IN ('weekly', 'biweekly', 'monthly', 'bimonthly', 'quarterly', 'semiannual', 'yearly')`)
+  }
   await moveRowsOntoBudgets()
 }
 

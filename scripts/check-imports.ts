@@ -15,17 +15,18 @@ async function file(relative: string) {
 }
 
 async function main(): Promise<void> {
-  assert(addFrequency('2026-01-31', 'monthly') === '2026-02-28', 'month end clamp')
-  assert(addFrequency('2026-01-31', 'bimonthly') === '2026-03-31', 'two months keeps the day')
-  assert(addFrequency('2026-12-31', 'bimonthly') === '2027-02-28', 'two months clamps February')
-  assert(addFrequency('2026-01-31', 'semiannual') === '2026-07-31', 'half year keeps the day')
-  assert(addFrequency('2026-08-31', 'semiannual') === '2027-02-28', 'half year clamps February')
+  assert(addFrequency('2026-01-31', 'month', 1) === '2026-02-28', 'month end clamp')
+  assert(addFrequency('2026-01-31', 'month', 2) === '2026-03-31', 'two months keeps the day')
+  assert(addFrequency('2026-12-31', 'month', 2) === '2027-02-28', 'two months clamps February')
+  assert(addFrequency('2026-01-31', 'month', 6) === '2026-07-31', 'half year keeps the day')
+  assert(addFrequency('2026-08-31', 'month', 6) === '2027-02-28', 'half year clamps February')
   assert(fullYears('2026-03-01', '2027-02-28') === 0, 'year not reached')
   assert(fullYears('2026-03-01', '2027-03-01') === 1, 'anniversary')
   const lines = expandEntry({
     id: '1',
     firstPayDate: '2026-03-01',
-    frequency: 'yearly',
+    frequency: 'year',
+    intervalCount: 1,
     occurrenceCount: 3,
     untilDate: null,
     description: 'Car insurance',

@@ -53,12 +53,13 @@ export function registerAnalysis(app: FastifyInstance): void {
       FROM transactions WHERE budget_id = ? AND booking_date >= ?${visible}`, [budgetId, from])
     const recent = await many(`SELECT id, booking_date AS bookingDate, description, provider, currency, amount, chf_amount AS chfAmount, category, hidden
       FROM transactions WHERE budget_id = ?${visible} ORDER BY booking_date DESC, id DESC LIMIT 8`, [budgetId])
-    const entries = await many<BudgetEntry & { first_pay_date: string; occurrence_count: number | null; until_date: string | null; contact_name: string | null; exchange_rate: number | null; chf_amount: number; family_member: string | null; inflation_percent: number; weekend_shift: string | null; paid_with: string | null }>(`SELECT id, first_pay_date, frequency, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, weekend_shift, paid_with, notes FROM budget_entries WHERE budget_id = ?`, [budgetId])
+    const entries = await many<BudgetEntry & { first_pay_date: string; interval_count: number | null; occurrence_count: number | null; until_date: string | null; contact_name: string | null; exchange_rate: number | null; chf_amount: number; family_member: string | null; inflation_percent: number; weekend_shift: string | null; paid_with: string | null }>(`SELECT id, first_pay_date, frequency, interval_count, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, weekend_shift, paid_with, notes FROM budget_entries WHERE budget_id = ?${visible}`, [budgetId])
     const today = now.toISOString().slice(0, 10)
     const upcoming = entries.flatMap((row) => expandEntry({
       id: row.id,
       firstPayDate: String(row.first_pay_date).slice(0, 10),
       frequency: row.frequency as Frequency,
+      intervalCount: Number(row.interval_count) || 1,
       occurrenceCount: row.occurrence_count == null ? null : Number(row.occurrence_count),
       untilDate: row.until_date ? String(row.until_date).slice(0, 10) : null,
       description: row.description,

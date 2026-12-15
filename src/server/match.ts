@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { exec, many } from './db.ts'
 import { round2 } from './http.ts'
-import { addFrequency, type Frequency } from './budgetMath.ts'
+import { addDays, addFrequency, type Frequency } from './budgetMath.ts'
 import { hiddenSql } from './hidden.ts'
 
 const PROVIDERS: [string, string][] = [
@@ -55,6 +55,7 @@ type Line = {
   contactName: string | null
   direction: string
   frequency: Frequency | null
+  intervalCount: number | null
   paid_with: string | null
   entryKey: string | null
 }
@@ -72,11 +73,11 @@ type Tx = {
 
 export async function autoMatchPlan(userId: string, planId: string, role = 'user'): Promise<{ linked: number }> {
   const lines = await many<Line>(`SELECT l.id, l.budget_entry_id AS budgetEntryId, l.entry_key AS entryKey, l.due_date AS dueDate,
-      l.description, l.contact_name AS contactName, l.direction, l.paid_with, COALESCE(e.frequency, se.frequency) AS frequency
+      l.description, l.contact_name AS contactName, l.direction, l.paid_with, COALESCE(e.frequency, se.frequency) AS frequency, COALESCE(e.interval_count, se.interval_count) AS intervalCount
     FROM budget_plan_lines l
     LEFT JOIN budget_entries e ON e.id = l.budget_entry_id
     LEFT JOIN budget_set_entries se ON se.id = l.entry_key
-    WHERE l.plan_id = ? ORDER BY l.due_date, l.id`, [planId])
+    WHERE l.plan_id = ?${hiddenSql(role, 'l.hidden')} ORDER BY l.due_date, l.id`, [planId])
   await exec('DELETE FROM budget_links WHERE plan_id = ? AND source = ?', [planId, 'auto'])
   const grouped = new Map<string, Line[]>()
   for (const line of lines) {
@@ -89,7 +90,8 @@ export async function autoMatchPlan(userId: string, planId: string, role = 'user
     for (let index = 0; index < group.length; index++) {
       const line = group[index]
       const start = line.dueDate
-      const end = group[index + 1]?.dueDate || addFrequency(line.dueDate, line.frequency || 'monthly')
+      const unit = line.frequency || 'month'
+      const end = group[index + 1]?.dueDate || (unit === 'once' || unit === 'asneeded' ? addDays(line.dueDate, 365) : addFrequency(line.dueDate, unit, Number(line.intervalCount) || 1))
       const text = `${line.description} ${line.contactName || ''}`
       const paidWith = cardAccount(line.paid_with)
       const settlement = settlementCard(line.description, line.contactName, line.paid_with)
