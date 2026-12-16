@@ -110,9 +110,9 @@ export function SettingsPage() {
             <tbody>
               {applySort(data?.categories || [], categorySort.sort, categorySort.dir, (row) => categorySort.sort === 'kind' ? row.kind : row.name).map((row) => (
                 <tr key={row.id}>
-                  <td>{row.name}</td>
-                  <td>{row.kind === 'budget' ? 'Budget' : 'Spending'}</td>
-                  <td className="action"><button className="btn small danger" type="button" onClick={() => remove('categories', `/api/categories/${row.id}`)}>Delete</button></td>
+                  <td data-label="Name">{row.name}</td>
+                  <td data-label="Kind">{row.kind === 'budget' ? 'Budget' : 'Spending'}</td>
+                  <td className="action" data-label=""><button className="btn small danger" type="button" onClick={() => remove('categories', `/api/categories/${row.id}`)}>Delete</button></td>
                 </tr>
               ))}
             </tbody>

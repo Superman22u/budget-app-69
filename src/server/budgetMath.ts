@@ -18,6 +18,7 @@ export type BudgetEntry = {
   chfAmount: number
   familyMember: string | null
   category: string | null
+  costKind: string | null
   inflationPercent: number
   notes: string | null
   weekendShift: WeekendShift

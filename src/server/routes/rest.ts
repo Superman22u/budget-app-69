@@ -71,6 +71,7 @@ export function registerAnalysis(app: FastifyInstance): void {
       chfAmount: Number(row.chf_amount),
       familyMember: row.family_member,
       category: row.category,
+      costKind: null,
       inflationPercent: Number(row.inflation_percent),
       notes: null,
       weekendShift: row.weekend_shift === 'before' || row.weekend_shift === 'after' ? row.weekend_shift : 'keep',

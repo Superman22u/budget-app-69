@@ -24,6 +24,7 @@ type EntryRow = {
   chf_amount: number
   family_member: string | null
   category: string | null
+  cost_kind: string | null
   inflation_percent: number
   weekend_shift: string | null
   paid_with: string | null
@@ -48,6 +49,7 @@ type SnapRow = {
   snap_chf_amount: number | null
   snap_family_member: string | null
   snap_category: string | null
+  snap_cost_kind: string | null
   snap_inflation_percent: number | null
   snap_weekend_shift: string | null
   snap_paid_with: string | null
@@ -78,11 +80,11 @@ function byEntryPosition(left: EntryRow, right: EntryRow): number {
 }
 
 function entryMark(row: EntryRow): string {
-  return [day(row.first_pay_date), row.frequency, Number(row.interval_count ?? 1), Number(row.occurrence_count ?? 0), day(row.until_date), Number(row.amount).toFixed(2), blank(row.currency).toUpperCase(), blank(row.paid_with), Number(row.inflation_percent), row.weekend_shift || 'keep', blank(row.contact_name).toLowerCase(), blank(row.category).toLowerCase(), Number(row.hidden ?? 0)].join('|')
+  return [day(row.first_pay_date), row.frequency, Number(row.interval_count ?? 1), Number(row.occurrence_count ?? 0), day(row.until_date), Number(row.amount).toFixed(2), blank(row.currency).toUpperCase(), blank(row.paid_with), Number(row.inflation_percent), row.weekend_shift || 'keep', blank(row.contact_name).toLowerCase(), blank(row.category).toLowerCase(), blank(row.cost_kind), Number(row.hidden ?? 0)].join('|')
 }
 
 function entryFields(row: EntryRow): unknown[] {
-  return [row.first_pay_date, row.frequency, row.interval_count || 1, row.occurrence_count, row.until_date, row.description, row.contact_name, row.direction, row.amount, row.currency, row.exchange_rate, row.chf_amount, row.family_member, row.category, row.inflation_percent, row.weekend_shift || 'keep', row.paid_with, row.notes, Number(row.hidden) === 1 ? 1 : 0]
+  return [row.first_pay_date, row.frequency, row.interval_count || 1, row.occurrence_count, row.until_date, row.description, row.contact_name, row.direction, row.amount, row.currency, row.exchange_rate, row.chf_amount, row.family_member, row.category, row.cost_kind || null, row.inflation_percent, row.weekend_shift || 'keep', row.paid_with, row.notes, Number(row.hidden) === 1 ? 1 : 0]
 }
 
 function sameSnapshot(row: EntryRow & SnapRow): boolean {
@@ -100,6 +102,7 @@ function sameSnapshot(row: EntryRow & SnapRow): boolean {
     && closeNumber(row.chf_amount, row.snap_chf_amount)
     && blank(row.family_member) === blank(row.snap_family_member)
     && blank(row.category) === blank(row.snap_category)
+    && blank(row.cost_kind) === blank(row.snap_cost_kind)
     && closeNumber(row.inflation_percent, row.snap_inflation_percent)
     && (row.weekend_shift || 'keep') === (row.snap_weekend_shift || 'keep')
     && blank(row.paid_with) === blank(row.snap_paid_with)
@@ -123,6 +126,7 @@ function toEntry(row: EntryRow): BudgetEntry {
     chfAmount: Number(row.chf_amount),
     familyMember: row.family_member,
     category: row.category,
+    costKind: costKindOf(row.cost_kind),
     inflationPercent: Number(row.inflation_percent),
     notes: row.notes,
     weekendShift: row.weekend_shift === 'before' || row.weekend_shift === 'after' ? row.weekend_shift : 'keep',
@@ -176,11 +180,20 @@ function readEntry(body: Record<string, unknown>) {
     chfAmount: round2(currency === 'CHF' ? amount : amount * (exchangeRate || 0)),
     familyMember: String(body.familyMember || '').trim().slice(0, 120) || null,
     category: String(body.category || '').trim().slice(0, 80) || null,
+    costKind: costKindOf(body.costKind),
     inflationPercent,
     notes: String(body.notes || '').trim().slice(0, 2000) || null,
     weekendShift: weekendShiftOf(frequency, body.weekendShift),
     paidWith: paidWithOf(description, String(body.contactName || ''), body.paidWith),
   }
+}
+
+const COST_KINDS = new Set(['fixed', 'variable', 'nice', 'optional', 'contingency'])
+
+function costKindOf(value: unknown): string | null {
+  const key = String(value || '').trim().toLowerCase()
+  if (key === 'nice to have' || key === 'nice-to-have') return 'nice'
+  return COST_KINDS.has(key) ? key : null
 }
 
 function paidWithOf(description: string, contactName: string, value: unknown): string | null {
@@ -261,7 +274,7 @@ function importKey(entry: { firstPayDate: string; frequency: string; intervalCou
 }
 
 const ENTRY_COLUMNS = `id, first_pay_date, frequency, interval_count, occurrence_count, until_date, description, contact_name, direction,
-  amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, weekend_shift, paid_with, notes, hidden`
+  amount, currency, exchange_rate, chf_amount, family_member, category, cost_kind, inflation_percent, weekend_shift, paid_with, notes, hidden`
 const ENTRY_SQL = `SELECT ${ENTRY_COLUMNS} FROM budget_entries`
 const SET_ENTRY_SQL = `SELECT ${ENTRY_COLUMNS} FROM budget_set_entries`
 
@@ -275,8 +288,8 @@ export function registerBudget(app: FastifyInstance): void {
       const like = `%${term.replace(/[\\%_]/g, (char) => `\\${char}`)}%`
       params.push(like, like, like, like, like)
     }
-    const rows = await many<EntryRow & SnapRow>(`SELECT e.id, e.first_pay_date, e.frequency, e.interval_count, e.occurrence_count, e.until_date, e.description, e.contact_name, e.direction, e.amount, e.currency, e.exchange_rate, e.chf_amount, e.family_member, e.category, e.inflation_percent, e.weekend_shift, e.paid_with, e.notes, e.hidden, e.set_entry_id,
-        s.id AS snap_id, s.first_pay_date AS snap_first_pay_date, s.frequency AS snap_frequency, s.interval_count AS snap_interval_count, s.occurrence_count AS snap_occurrence_count, s.until_date AS snap_until_date, s.description AS snap_description, s.contact_name AS snap_contact_name, s.direction AS snap_direction, s.amount AS snap_amount, s.currency AS snap_currency, s.exchange_rate AS snap_exchange_rate, s.chf_amount AS snap_chf_amount, s.family_member AS snap_family_member, s.category AS snap_category, s.inflation_percent AS snap_inflation_percent, s.weekend_shift AS snap_weekend_shift, s.paid_with AS snap_paid_with, s.notes AS snap_notes, s.hidden AS snap_hidden
+    const rows = await many<EntryRow & SnapRow>(`SELECT e.id, e.first_pay_date, e.frequency, e.interval_count, e.occurrence_count, e.until_date, e.description, e.contact_name, e.direction, e.amount, e.currency, e.exchange_rate, e.chf_amount, e.family_member, e.category, e.cost_kind, e.inflation_percent, e.weekend_shift, e.paid_with, e.notes, e.hidden, e.set_entry_id,
+        s.id AS snap_id, s.first_pay_date AS snap_first_pay_date, s.frequency AS snap_frequency, s.interval_count AS snap_interval_count, s.occurrence_count AS snap_occurrence_count, s.until_date AS snap_until_date, s.description AS snap_description, s.contact_name AS snap_contact_name, s.direction AS snap_direction, s.amount AS snap_amount, s.currency AS snap_currency, s.exchange_rate AS snap_exchange_rate, s.chf_amount AS snap_chf_amount, s.family_member AS snap_family_member, s.category AS snap_category, s.cost_kind AS snap_cost_kind, s.inflation_percent AS snap_inflation_percent, s.weekend_shift AS snap_weekend_shift, s.paid_with AS snap_paid_with, s.notes AS snap_notes, s.hidden AS snap_hidden
       FROM budget_entries e
       LEFT JOIN budget_set_entries s ON s.id = e.set_entry_id
       WHERE e.budget_id = ?${hiddenSql(user.role, 'e.hidden')}${term ? ' AND (e.description LIKE ? OR e.contact_name LIKE ? OR e.family_member LIKE ? OR e.category LIKE ? OR e.currency LIKE ?)' : ''}
@@ -287,7 +300,7 @@ export function registerBudget(app: FastifyInstance): void {
     const sets = await many('SELECT s.id, s.name, s.created_at AS createdAt, COUNT(e.id) AS entryCount FROM budget_sets s LEFT JOIN budget_set_entries e ON e.set_id = s.id WHERE s.budget_id = ? GROUP BY s.id, s.name, s.created_at ORDER BY s.created_at DESC', [budgetId])
     const activeSet = await one<{ id: string; name: string }>('SELECT s.id, s.name FROM budget_active_sets a JOIN budget_sets s ON s.id = a.set_id WHERE a.budget_id = ?', [budgetId])
     const removed = activeSet
-      ? await many<EntryRow>(`SELECT s.id, s.first_pay_date, s.frequency, s.interval_count, s.occurrence_count, s.until_date, s.description, s.contact_name, s.direction, s.amount, s.currency, s.exchange_rate, s.chf_amount, s.family_member, s.category, s.inflation_percent, s.weekend_shift, s.paid_with, s.notes, s.hidden
+      ? await many<EntryRow>(`SELECT s.id, s.first_pay_date, s.frequency, s.interval_count, s.occurrence_count, s.until_date, s.description, s.contact_name, s.direction, s.amount, s.currency, s.exchange_rate, s.chf_amount, s.family_member, s.category, s.cost_kind, s.inflation_percent, s.weekend_shift, s.paid_with, s.notes, s.hidden
           FROM budget_set_entries s
           WHERE s.set_id = ? AND NOT EXISTS (SELECT 1 FROM budget_entries e WHERE e.budget_id = ? AND e.set_entry_id = s.id)
           ${hiddenSql(user.role, 's.hidden')}
@@ -330,6 +343,7 @@ export function registerBudget(app: FastifyInstance): void {
       { header: 'Contact', key: 'contact', width: 24 },
       { header: 'For', key: 'family', width: 18 },
       { header: 'Category', key: 'category', width: 16 },
+      { header: 'Cost', key: 'cost', width: 16 },
       { header: 'Direction', key: 'direction', width: 12 },
       { header: 'Paid with', key: 'paidWith', width: 16 },
       { header: 'Amount', key: 'amount', width: 14 },
@@ -353,6 +367,7 @@ export function registerBudget(app: FastifyInstance): void {
         contact: entry.contactName,
         family: entry.familyMember,
         category: entry.category,
+        cost: entry.costKind === 'nice' ? 'Nice to have' : entry.costKind ? entry.costKind[0].toUpperCase() + entry.costKind.slice(1) : '',
         direction: entry.direction,
         paidWith: entry.paidWith || 'Bank account',
         amount: entry.amount,
@@ -435,6 +450,7 @@ export function registerBudget(app: FastifyInstance): void {
           contactName: cellText(at(row, 'contact', 'contact, store, or person')),
           familyMember: cellText(at(row, 'for', 'who it is for')),
           category: cellText(at(row, 'category')),
+          costKind: cellText(at(row, 'cost')),
           direction: /^income$/i.test(directionText) ? 'income' : 'expense',
           paidWith: cellText(at(row, 'paid with')),
           firstPayDate,
@@ -466,9 +482,9 @@ export function registerBudget(app: FastifyInstance): void {
     if (!ready.length) throw new HttpError(400, 'No new budget entries were found in that file')
     await withTx(async (conn) => {
       for (const entry of ready) {
-        await conn.query(`INSERT INTO budget_entries (id, budget_id, first_pay_date, frequency, interval_count, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, weekend_shift, paid_with, notes, hidden)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
-          randomUUID(), budgetId, entry.firstPayDate, entry.frequency, entry.intervalCount, entry.occurrenceCount, entry.untilDate, entry.description, entry.contactName, entry.direction, entry.amount, entry.currency, entry.exchangeRate, entry.chfAmount, entry.familyMember, entry.category, entry.inflationPercent, entry.weekendShift, entry.paidWith, entry.notes, 0,
+        await conn.query(`INSERT INTO budget_entries (id, budget_id, first_pay_date, frequency, interval_count, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, cost_kind, inflation_percent, weekend_shift, paid_with, notes, hidden)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+          randomUUID(), budgetId, entry.firstPayDate, entry.frequency, entry.intervalCount, entry.occurrenceCount, entry.untilDate, entry.description, entry.contactName, entry.direction, entry.amount, entry.currency, entry.exchangeRate, entry.chfAmount, entry.familyMember, entry.category, entry.costKind, entry.inflationPercent, entry.weekendShift, entry.paidWith, entry.notes, 0,
         ])
         if (entry.familyMember) await conn.query('INSERT IGNORE INTO family_members (id, budget_id, name) VALUES (?, ?, ?)', [randomUUID(), budgetId, entry.familyMember])
         if (entry.category) await conn.query('INSERT IGNORE INTO categories (id, budget_id, name, kind) VALUES (?, ?, ?, ?)', [randomUUID(), budgetId, entry.category, 'budget'])
@@ -481,9 +497,9 @@ export function registerBudget(app: FastifyInstance): void {
     const { user, budgetId } = await currentScope(request)
     const entry = readEntry(request.body as Record<string, unknown>)
     const id = randomUUID()
-    await exec(`INSERT INTO budget_entries (id, budget_id, first_pay_date, frequency, interval_count, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, weekend_shift, paid_with, notes, hidden)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
-      id, budgetId, entry.firstPayDate, entry.frequency, entry.intervalCount, entry.occurrenceCount, entry.untilDate, entry.description, entry.contactName, entry.direction, entry.amount, entry.currency, entry.exchangeRate, entry.chfAmount, entry.familyMember, entry.category, entry.inflationPercent, entry.weekendShift, entry.paidWith, entry.notes, 0,
+    await exec(`INSERT INTO budget_entries (id, budget_id, first_pay_date, frequency, interval_count, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, cost_kind, inflation_percent, weekend_shift, paid_with, notes, hidden)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+      id, budgetId, entry.firstPayDate, entry.frequency, entry.intervalCount, entry.occurrenceCount, entry.untilDate, entry.description, entry.contactName, entry.direction, entry.amount, entry.currency, entry.exchangeRate, entry.chfAmount, entry.familyMember, entry.category, entry.costKind, entry.inflationPercent, entry.weekendShift, entry.paidWith, entry.notes, 0,
     ])
     await rememberFamily(budgetId, entry.familyMember)
     await rememberCategory(budgetId, entry.category)
@@ -497,8 +513,8 @@ export function registerBudget(app: FastifyInstance): void {
     const owned = await one('SELECT id FROM budget_entries WHERE id = ? AND budget_id = ?', [id, budgetId])
     if (!owned) throw new HttpError(404, 'Budget entry not found')
     const entry = readEntry(request.body as Record<string, unknown>)
-    await exec(`UPDATE budget_entries SET first_pay_date=?, frequency=?, interval_count=?, occurrence_count=?, until_date=?, description=?, contact_name=?, direction=?, amount=?, currency=?, exchange_rate=?, chf_amount=?, family_member=?, category=?, inflation_percent=?, weekend_shift=?, paid_with=?, notes=? WHERE id=?`, [
-      entry.firstPayDate, entry.frequency, entry.intervalCount, entry.occurrenceCount, entry.untilDate, entry.description, entry.contactName, entry.direction, entry.amount, entry.currency, entry.exchangeRate, entry.chfAmount, entry.familyMember, entry.category, entry.inflationPercent, entry.weekendShift, entry.paidWith, entry.notes, id,
+    await exec(`UPDATE budget_entries SET first_pay_date=?, frequency=?, interval_count=?, occurrence_count=?, until_date=?, description=?, contact_name=?, direction=?, amount=?, currency=?, exchange_rate=?, chf_amount=?, family_member=?, category=?, cost_kind=?, inflation_percent=?, weekend_shift=?, paid_with=?, notes=? WHERE id=?`, [
+      entry.firstPayDate, entry.frequency, entry.intervalCount, entry.occurrenceCount, entry.untilDate, entry.description, entry.contactName, entry.direction, entry.amount, entry.currency, entry.exchangeRate, entry.chfAmount, entry.familyMember, entry.category, entry.costKind, entry.inflationPercent, entry.weekendShift, entry.paidWith, entry.notes, id,
     ])
     await rememberFamily(budgetId, entry.familyMember)
     await rememberCategory(budgetId, entry.category)
@@ -517,9 +533,9 @@ export function registerBudget(app: FastifyInstance): void {
     await withTx(async (conn) => {
       await conn.query('INSERT INTO budget_sets (id, budget_id, name) VALUES (?, ?, ?)', [setId, budgetId, name])
       for (const [index, row] of rows.entries()) {
-        await conn.query(`INSERT INTO budget_set_entries (id, set_id, first_pay_date, frequency, interval_count, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, weekend_shift, paid_with, notes, hidden, sort_order)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
-          randomUUID(), setId, row.first_pay_date, row.frequency, row.interval_count || 1, row.occurrence_count, row.until_date, row.description, row.contact_name, row.direction, row.amount, row.currency, row.exchange_rate, row.chf_amount, row.family_member, row.category, row.inflation_percent, row.weekend_shift || 'keep', row.paid_with, row.notes, Number(row.hidden) === 1 ? 1 : 0, index,
+        await conn.query(`INSERT INTO budget_set_entries (id, set_id, first_pay_date, frequency, interval_count, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, cost_kind, inflation_percent, weekend_shift, paid_with, notes, hidden, sort_order)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+          randomUUID(), setId, row.first_pay_date, row.frequency, row.interval_count || 1, row.occurrence_count, row.until_date, row.description, row.contact_name, row.direction, row.amount, row.currency, row.exchange_rate, row.chf_amount, row.family_member, row.category, row.cost_kind || null, row.inflation_percent, row.weekend_shift || 'keep', row.paid_with, row.notes, Number(row.hidden) === 1 ? 1 : 0, index,
         ])
       }
     })
@@ -532,13 +548,13 @@ export function registerBudget(app: FastifyInstance): void {
     const { id } = request.params as { id: string }
     const set = await one<{ name: string }>('SELECT name FROM budget_sets WHERE id = ? AND budget_id = ?', [id, budgetId])
     if (!set) throw new HttpError(404, 'Budget set not found')
-    const rows = await many<EntryRow>(`SELECT id, first_pay_date, frequency, interval_count, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, weekend_shift, paid_with, notes, hidden FROM budget_set_entries WHERE set_id = ? ORDER BY sort_order, description`, [id])
+    const rows = await many<EntryRow>(`SELECT id, first_pay_date, frequency, interval_count, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, cost_kind, inflation_percent, weekend_shift, paid_with, notes, hidden FROM budget_set_entries WHERE set_id = ? ORDER BY sort_order, description`, [id])
     await withTx(async (conn) => {
       await conn.query('DELETE FROM budget_entries WHERE budget_id = ?', [budgetId])
       for (const row of rows) {
-        await conn.query(`INSERT INTO budget_entries (id, budget_id, first_pay_date, frequency, interval_count, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, weekend_shift, paid_with, notes, hidden, set_entry_id)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
-          randomUUID(), budgetId, row.first_pay_date, row.frequency, row.interval_count || 1, row.occurrence_count, row.until_date, row.description, row.contact_name, row.direction, row.amount, row.currency, row.exchange_rate, row.chf_amount, row.family_member, row.category, row.inflation_percent, row.weekend_shift || 'keep', row.paid_with, row.notes, Number(row.hidden) === 1 ? 1 : 0, row.id,
+        await conn.query(`INSERT INTO budget_entries (id, budget_id, first_pay_date, frequency, interval_count, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, cost_kind, inflation_percent, weekend_shift, paid_with, notes, hidden, set_entry_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+          randomUUID(), budgetId, row.first_pay_date, row.frequency, row.interval_count || 1, row.occurrence_count, row.until_date, row.description, row.contact_name, row.direction, row.amount, row.currency, row.exchange_rate, row.chf_amount, row.family_member, row.category, row.cost_kind || null, row.inflation_percent, row.weekend_shift || 'keep', row.paid_with, row.notes, Number(row.hidden) === 1 ? 1 : 0, row.id,
         ])
       }
       await conn.query('INSERT INTO budget_active_sets (budget_id, set_id) VALUES (?, ?) ON DUPLICATE KEY UPDATE set_id = VALUES(set_id)', [budgetId, id])
@@ -554,16 +570,16 @@ export function registerBudget(app: FastifyInstance): void {
     const kept: string[] = []
     await withTx(async (conn) => {
       for (const [index, row] of rows.entries()) {
-        const values = [row.first_pay_date, row.frequency, row.interval_count || 1, row.occurrence_count, row.until_date, row.description, row.contact_name, row.direction, row.amount, row.currency, row.exchange_rate, row.chf_amount, row.family_member, row.category, row.inflation_percent, row.weekend_shift || 'keep', row.paid_with, row.notes, Number(row.hidden) === 1 ? 1 : 0, index]
+        const values = [row.first_pay_date, row.frequency, row.interval_count || 1, row.occurrence_count, row.until_date, row.description, row.contact_name, row.direction, row.amount, row.currency, row.exchange_rate, row.chf_amount, row.family_member, row.category, row.cost_kind || null, row.inflation_percent, row.weekend_shift || 'keep', row.paid_with, row.notes, Number(row.hidden) === 1 ? 1 : 0, index]
         const [found] = await conn.query('SELECT id FROM budget_set_entries WHERE id = ? AND set_id = ?', [row.set_entry_id || '', active.set_id])
         const existing = Array.isArray(found) && found.length > 0 && !kept.includes(String(row.set_entry_id))
         if (existing) {
-          await conn.query(`UPDATE budget_set_entries SET first_pay_date=?, frequency=?, interval_count=?, occurrence_count=?, until_date=?, description=?, contact_name=?, direction=?, amount=?, currency=?, exchange_rate=?, chf_amount=?, family_member=?, category=?, inflation_percent=?, weekend_shift=?, paid_with=?, notes=?, hidden=?, sort_order=? WHERE id=? AND set_id=?`, [...values, row.set_entry_id, active.set_id])
+          await conn.query(`UPDATE budget_set_entries SET first_pay_date=?, frequency=?, interval_count=?, occurrence_count=?, until_date=?, description=?, contact_name=?, direction=?, amount=?, currency=?, exchange_rate=?, chf_amount=?, family_member=?, category=?, cost_kind=?, inflation_percent=?, weekend_shift=?, paid_with=?, notes=?, hidden=?, sort_order=? WHERE id=? AND set_id=?`, [...values, row.set_entry_id, active.set_id])
           kept.push(String(row.set_entry_id))
         } else {
           const setEntryId = randomUUID()
-          await conn.query(`INSERT INTO budget_set_entries (id, set_id, first_pay_date, frequency, interval_count, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, weekend_shift, paid_with, notes, hidden, sort_order)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [setEntryId, active.set_id, ...values])
+          await conn.query(`INSERT INTO budget_set_entries (id, set_id, first_pay_date, frequency, interval_count, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, cost_kind, inflation_percent, weekend_shift, paid_with, notes, hidden, sort_order)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [setEntryId, active.set_id, ...values])
           await conn.query('UPDATE budget_entries SET set_entry_id = ? WHERE id = ? AND budget_id = ?', [setEntryId, row.id, budgetId])
           kept.push(setEntryId)
         }
@@ -647,8 +663,8 @@ export function registerBudget(app: FastifyInstance): void {
       const [orderRows] = await conn.query('SELECT COALESCE(MAX(sort_order), -1) + 1 AS nextOrder FROM budget_set_entries WHERE set_id = ?', [id])
       const nextOrder = Array.isArray(orderRows) && orderRows[0] ? Number((orderRows[0] as { nextOrder: number }).nextOrder) : 0
       const setEntryId = randomUUID()
-      await conn.query(`INSERT INTO budget_set_entries (id, set_id, first_pay_date, frequency, interval_count, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, weekend_shift, paid_with, notes, hidden, sort_order)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [setEntryId, id, ...fields, nextOrder])
+      await conn.query(`INSERT INTO budget_set_entries (id, set_id, first_pay_date, frequency, interval_count, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, cost_kind, inflation_percent, weekend_shift, paid_with, notes, hidden, sort_order)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [setEntryId, id, ...fields, nextOrder])
       const [activeRows] = await conn.query('SELECT set_id FROM budget_active_sets WHERE budget_id = ?', [budgetId])
       const activeId = Array.isArray(activeRows) && activeRows[0] ? String((activeRows[0] as { set_id: string }).set_id) : ''
       if (activeId !== id) return
@@ -656,10 +672,10 @@ export function registerBudget(app: FastifyInstance): void {
       const [lives] = await conn.query(`SELECT id FROM budget_entries WHERE budget_id = ? AND set_entry_id IS NULL AND LOWER(TRIM(description)) = ? AND direction = ? AND LOWER(TRIM(IFNULL(family_member, ''))) = ? ORDER BY created_at LIMIT 1`, [budgetId, blank(source.description).toLowerCase(), source.direction, blank(source.family_member).toLowerCase()])
       const liveId = Array.isArray(lives) && lives[0] ? String((lives[0] as { id: string }).id) : ''
       if (liveId) {
-        await conn.query(`UPDATE budget_entries SET first_pay_date=?, frequency=?, interval_count=?, occurrence_count=?, until_date=?, description=?, contact_name=?, direction=?, amount=?, currency=?, exchange_rate=?, chf_amount=?, family_member=?, category=?, inflation_percent=?, weekend_shift=?, paid_with=?, notes=?, hidden=?, set_entry_id=? WHERE id=? AND budget_id=?`, [...fields, setEntryId, liveId, budgetId])
+        await conn.query(`UPDATE budget_entries SET first_pay_date=?, frequency=?, interval_count=?, occurrence_count=?, until_date=?, description=?, contact_name=?, direction=?, amount=?, currency=?, exchange_rate=?, chf_amount=?, family_member=?, category=?, cost_kind=?, inflation_percent=?, weekend_shift=?, paid_with=?, notes=?, hidden=?, set_entry_id=? WHERE id=? AND budget_id=?`, [...fields, setEntryId, liveId, budgetId])
       } else {
-        await conn.query(`INSERT INTO budget_entries (id, budget_id, first_pay_date, frequency, interval_count, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, weekend_shift, paid_with, notes, hidden, set_entry_id)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [randomUUID(), budgetId, ...fields, setEntryId])
+        await conn.query(`INSERT INTO budget_entries (id, budget_id, first_pay_date, frequency, interval_count, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, cost_kind, inflation_percent, weekend_shift, paid_with, notes, hidden, set_entry_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [randomUUID(), budgetId, ...fields, setEntryId])
       }
     })
     return { name: target.name, description: source.description, loaded }
@@ -697,7 +713,7 @@ export function registerBudget(app: FastifyInstance): void {
       return { ok: true }
     }
     const result = await exec(`UPDATE budget_entries e JOIN budget_set_entries s ON s.id = e.set_entry_id
-      SET e.first_pay_date = s.first_pay_date, e.frequency = s.frequency, e.interval_count = s.interval_count, e.occurrence_count = s.occurrence_count, e.until_date = s.until_date, e.description = s.description, e.contact_name = s.contact_name, e.direction = s.direction, e.amount = s.amount, e.currency = s.currency, e.exchange_rate = s.exchange_rate, e.chf_amount = s.chf_amount, e.family_member = s.family_member, e.category = s.category, e.inflation_percent = s.inflation_percent, e.weekend_shift = s.weekend_shift, e.paid_with = s.paid_with, e.notes = s.notes, e.hidden = s.hidden
+      SET e.first_pay_date = s.first_pay_date, e.frequency = s.frequency, e.interval_count = s.interval_count, e.occurrence_count = s.occurrence_count, e.until_date = s.until_date, e.description = s.description, e.contact_name = s.contact_name, e.direction = s.direction, e.amount = s.amount, e.currency = s.currency, e.exchange_rate = s.exchange_rate, e.chf_amount = s.chf_amount, e.family_member = s.family_member, e.category = s.category, e.cost_kind = s.cost_kind, e.inflation_percent = s.inflation_percent, e.weekend_shift = s.weekend_shift, e.paid_with = s.paid_with, e.notes = s.notes, e.hidden = s.hidden
       WHERE e.id = ? AND e.budget_id = ?`, [id, budgetId])
     if (!result.affectedRows) throw new HttpError(404, 'The saved copy of this entry is gone')
     return { ok: true }
@@ -708,13 +724,13 @@ export function registerBudget(app: FastifyInstance): void {
     const { id } = request.params as { id: string }
     const active = await one<{ set_id: string }>('SELECT set_id FROM budget_active_sets WHERE budget_id = ?', [budgetId])
     if (!active) throw new HttpError(400, 'No budget set is loaded')
-    const row = await one<EntryRow>('SELECT id, first_pay_date, frequency, interval_count, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, weekend_shift, paid_with, notes, hidden FROM budget_set_entries WHERE id = ? AND set_id = ?', [id, active.set_id])
+    const row = await one<EntryRow>('SELECT id, first_pay_date, frequency, interval_count, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, cost_kind, inflation_percent, weekend_shift, paid_with, notes, hidden FROM budget_set_entries WHERE id = ? AND set_id = ?', [id, active.set_id])
     if (!row) throw new HttpError(404, 'That entry is not in the loaded set')
     const existing = await one('SELECT id FROM budget_entries WHERE budget_id = ? AND set_entry_id = ?', [budgetId, id])
     if (existing) return { ok: true }
-    await exec(`INSERT INTO budget_entries (id, budget_id, first_pay_date, frequency, interval_count, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, inflation_percent, weekend_shift, paid_with, notes, hidden, set_entry_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
-      randomUUID(), budgetId, row.first_pay_date, row.frequency, row.interval_count || 1, row.occurrence_count, row.until_date, row.description, row.contact_name, row.direction, row.amount, row.currency, row.exchange_rate, row.chf_amount, row.family_member, row.category, row.inflation_percent, row.weekend_shift || 'keep', row.paid_with, row.notes, Number(row.hidden) === 1 ? 1 : 0, row.id,
+    await exec(`INSERT INTO budget_entries (id, budget_id, first_pay_date, frequency, interval_count, occurrence_count, until_date, description, contact_name, direction, amount, currency, exchange_rate, chf_amount, family_member, category, cost_kind, inflation_percent, weekend_shift, paid_with, notes, hidden, set_entry_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+      randomUUID(), budgetId, row.first_pay_date, row.frequency, row.interval_count || 1, row.occurrence_count, row.until_date, row.description, row.contact_name, row.direction, row.amount, row.currency, row.exchange_rate, row.chf_amount, row.family_member, row.category, row.cost_kind || null, row.inflation_percent, row.weekend_shift || 'keep', row.paid_with, row.notes, Number(row.hidden) === 1 ? 1 : 0, row.id,
     ])
     return { ok: true }
   })

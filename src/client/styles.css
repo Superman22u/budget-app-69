@@ -76,6 +76,12 @@ section.stack:not(.card) > h2:first-child { background: #b9dcff; margin: 0; padd
 .tag { display: inline-flex; align-items: center; border-radius: 999px; background: var(--accent-soft); color: var(--ink); padding: 2px 8px; font-size: 0.82rem; }
 .tag.warn { background: #fff6df; color: var(--amber); }
 .tag.bad { background: #fdeceb; color: var(--red); }
+.cost { display: inline-block; margin-top: 4px; border-radius: 999px; padding: 1px 8px; font-size: 0.82rem; font-weight: 650; }
+.cost-fixed { background: #d7e4f5; color: #1a4f8b; }
+.cost-variable { background: #d7f0ea; color: #0f6e56; }
+.cost-nice { background: #e5f6ea; color: #2f7d4a; }
+.cost-optional { background: #fff4d6; color: #8a5a12; }
+.cost-contingency { background: #f3e8f8; color: #7a4ea3; }
 
 .btn, .sidebar button, .bottom-nav button {
   border: 0; background: var(--blue); color: white; border-radius: 10px; padding: 10px 14px; cursor: pointer; min-height: 42px;
@@ -238,4 +244,22 @@ dialog::backdrop { background: rgba(28, 36, 48, 0.35); }
   .page-jump { display: flex; flex-basis: 100%; gap: 8px; flex-wrap: wrap; padding-top: 4px; }
   .page-jump a { background: var(--paper); border: 1px solid var(--line); border-radius: 999px; padding: 6px 10px; color: var(--ink); }
   .grid-2, .grid-3, .stats { grid-template-columns: 1fr; }
+  .table-wrap table, .table-wrap tbody, .table-wrap tr, .table-wrap td { display: block; width: 100%; }
+  td.wrap, th.wrap { min-width: 0; }
+  .table-wrap thead { display: none; }
+  .table-wrap tr { border: 1px solid var(--line); border-radius: 12px; margin: 0 0 10px; padding: 8px 10px; background: var(--paper); }
+  .table-wrap td {
+    display: grid; grid-template-columns: 6.6rem minmax(0, 1fr); gap: 8px; align-items: start;
+    white-space: normal; border-bottom: 0; padding: 5px 0;
+  }
+  .table-wrap td::before { content: attr(data-label); font-weight: 650; color: var(--muted); }
+  .table-wrap td:not([data-label])::before, .table-wrap td[data-label=""]::before { content: none; }
+  .table-wrap td:not([data-label]), .table-wrap td[data-label=""] { grid-template-columns: 1fr; }
+  td.person-cell select.person-pick { width: 100%; min-width: 0; field-sizing: fixed; }
+  .table-wrap td input, .table-wrap td select { width: 100%; min-width: 0; max-width: 100%; }
+  table.compare { width: 100%; }
+  table.compare th, table.compare td { min-width: 0; }
+  table.compare th:first-child, table.compare td:first-child { position: static; }
+  .stripes > .spread { align-items: flex-start; }
+  .filters > input, .filters > select { flex: 1 1 140px; min-width: 0; }
 }

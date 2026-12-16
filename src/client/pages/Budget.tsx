@@ -20,6 +20,7 @@ type Entry = {
   chfAmount: number
   familyMember: string | null
   category: string | null
+  costKind: string | null
   inflationPercent: number
   notes: string | null
   schedule: string
@@ -65,8 +66,10 @@ function addSources(row: CompareRow): CompareCell[] {
   return sources
 }
 
+const costLabels: Record<string, string> = { fixed: 'Fixed', variable: 'Variable', nice: 'Nice to have', optional: 'Optional', contingency: 'Contingency' }
+
 const empty = {
-  description: '', contactName: '', familyMember: '', category: '', direction: 'expense', firstPayDate: today(),
+  description: '', contactName: '', familyMember: '', category: '', costKind: '', direction: 'expense', firstPayDate: today(),
   frequency: 'month', intervalCount: '1', endMode: 'open', occurrenceCount: '12', untilDate: '', amount: '', currency: 'CHF', exchangeRate: '', inflationPercent: '0', weekendShift: 'keep', paidWith: '', notes: '',
 }
 
@@ -155,6 +158,7 @@ export function BudgetPage() {
       contactName: entry.contactName || '',
       familyMember: entry.familyMember || '',
       category: entry.category || '',
+      costKind: entry.costKind || '',
       direction: entry.direction,
       firstPayDate: entry.firstPayDate,
       frequency: entry.frequency,
@@ -245,6 +249,16 @@ export function BudgetPage() {
               <input list="budget-categories" value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })} />
             </label>
             <datalist id="budget-categories">{categories.map((name) => <option key={name} value={name} />)}</datalist>
+            <label className="field">Cost
+              <select value={form.costKind} onChange={(event) => setForm({ ...form, costKind: event.target.value })}>
+                <option value="">Choose</option>
+                <option value="fixed">Fixed</option>
+                <option value="variable">Variable</option>
+                <option value="nice">Nice to have</option>
+                <option value="optional">Optional</option>
+                <option value="contingency">Contingency</option>
+              </select>
+            </label>
             <label className="field">Direction
               <select value={form.direction} onChange={(event) => setForm({ ...form, direction: event.target.value })}>
                 <option value="expense">Expense</option>
@@ -376,12 +390,12 @@ export function BudgetPage() {
             <tbody>
               {shownEntries.map((entry) => (
                 <tr key={`${entry.change || 'same'}-${entry.id}`} className={[entry.hidden ? 'tx-hidden' : '', entry.change === 'edited' ? 'entry-changed' : entry.change === 'added' ? 'entry-added' : entry.change === 'removed' ? 'entry-removed' : ''].filter(Boolean).join(' ') || undefined}>
-                  <td>{entry.firstPayDate}</td>
-                  <td className="wrap">{entry.description}{entry.paidWith ? <span className="tag">Paid with {entry.paidWith}</span> : null}{entry.hidden ? <span className="tag">Hidden</span> : null}{entry.change === 'edited' ? <span className="tag warn">Changed</span> : entry.change === 'added' ? <span className="tag">Added</span> : entry.change === 'removed' ? <span className="tag bad">Removed</span> : null}</td>
-                  <td>{entry.contactName}</td>
-                  <td>{entry.familyMember}</td>
-                  <td>{entry.category}</td>
-                  <td className="schedule-cell">
+                  <td data-label="First date">{entry.firstPayDate}</td>
+                  <td className="wrap" data-label="Description">{entry.description}{entry.paidWith ? <span className="tag">Paid with {entry.paidWith}</span> : null}{entry.hidden ? <span className="tag">Hidden</span> : null}{entry.change === 'edited' ? <span className="tag warn">Changed</span> : entry.change === 'added' ? <span className="tag">Added</span> : entry.change === 'removed' ? <span className="tag bad">Removed</span> : null}</td>
+                  <td data-label="Contact">{entry.contactName}</td>
+                  <td data-label="For">{entry.familyMember}</td>
+                  <td data-label="Category">{entry.category}{entry.costKind ? <div className={`cost cost-${entry.costKind}`}>{costLabels[entry.costKind] || entry.costKind}</div> : null}</td>
+                  <td className="schedule-cell" data-label="Schedule">
                     <div>{entry.schedule}{entry.inflationPercent ? <div className="muted">+{entry.inflationPercent}% / year</div> : null}</div>
                     <div className="entry-actions">
                       {entry.change !== 'removed' && <button className="btn tiny secondary" type="button" onClick={() => edit(entry)}>Edit</button>}
@@ -402,7 +416,7 @@ export function BudgetPage() {
                       })}>Undo</button>}
                     </div>
                   </td>
-                  <td className={entry.direction === 'expense' ? 'debit' : 'credit'}>
+                  <td className={entry.direction === 'expense' ? 'debit' : 'credit'} data-label="Amount">
                     {money(entry.direction === 'expense' ? -entry.amount : entry.amount, entry.currency)}
                     {entry.currency !== 'CHF' && <div className="muted">{money(entry.direction === 'expense' ? -entry.chfAmount : entry.chfAmount)} · rate {entry.exchangeRate}</div>}
                   </td>
@@ -484,7 +498,7 @@ export function BudgetPage() {
                     const sources = addSources(row)
                     return (
                     <tr key={`${rowIndex}-${row.description}-${row.familyMember || ''}-${row.direction}`}>
-                      <td>
+                      <td data-label="Entry">
                         <div className="compare-cell">
                           <strong>{row.description}</strong>
                           {row.familyMember && <span className="muted">{row.familyMember}</span>}
@@ -494,7 +508,7 @@ export function BudgetPage() {
                       {row.cells.map((cell) => {
                         const setName = compare.sets.find((set) => set.id === cell.setId)?.name || 'this set'
                         return (
-                          <td key={cell.setId} className={cell.entryId ? (cell.differs ? 'compare-diff' : undefined) : 'compare-missing'}>
+                          <td key={cell.setId} data-label={setName} className={cell.entryId ? (cell.differs ? 'compare-diff' : undefined) : 'compare-missing'}>
                             {cell.entryId ? (
                               <div className="compare-cell">
                                 <strong className={cell.direction === 'expense' ? 'debit' : 'credit'}>{money(cell.direction === 'expense' ? -(cell.amount || 0) : cell.amount, cell.currency || 'CHF')}</strong>

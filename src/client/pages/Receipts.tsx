@@ -64,11 +64,11 @@ export function ReceiptsPage() {
           <tbody>
             {shown.map((receipt) => (
               <tr key={receipt.id}>
-                <td><Link to={`/receipts/${receipt.id}`}>{receipt.purchasedAt ? String(receipt.purchasedAt).slice(0, 16) : 'No date'}</Link></td>
-                <td>{receipt.storeName || receipt.storeChain || 'Receipt'}</td>
-                <td>{receipt.itemCount}</td>
-                <td>{money(receipt.totalAmount, receipt.currency)}</td>
-                <td>{[receipt.paymentMethod, receipt.cardHint, receipt.transactionId ? 'linked' : ''].filter(Boolean).join(' · ')}</td>
+                <td data-label="Date"><Link to={`/receipts/${receipt.id}`}>{receipt.purchasedAt ? String(receipt.purchasedAt).slice(0, 16) : 'No date'}</Link></td>
+                <td data-label="Store">{receipt.storeName || receipt.storeChain || 'Receipt'}</td>
+                <td data-label="Items">{receipt.itemCount}</td>
+                <td data-label="Total">{money(receipt.totalAmount, receipt.currency)}</td>
+                <td data-label="Payment">{[receipt.paymentMethod, receipt.cardHint, receipt.transactionId ? 'linked' : ''].filter(Boolean).join(' · ')}</td>
               </tr>
             ))}
           </tbody>
@@ -186,12 +186,12 @@ export function ReceiptDetailPage() {
             <tbody>
               {items.map((item, index) => (
                 <tr key={item.id || `new-${index}`}>
-                  <td className="wrap"><input aria-label="Description" value={item.description} onChange={(event) => update(index, { description: event.target.value })} /></td>
-                  <td className="qty"><input aria-label="Quantity" type="number" step="0.001" value={item.quantity ?? ''} onChange={(event) => update(index, { quantity: event.target.value === '' ? null : Number(event.target.value) })} /></td>
-                  <td className="qty"><input aria-label="Weight, kg" type="number" step="0.001" value={item.weight ?? ''} onChange={(event) => update(index, { weight: event.target.value === '' ? null : Number(event.target.value) })} /></td>
-                  <td className="money"><input aria-label="Price" type="number" step="0.01" value={item.unitPrice ?? ''} onChange={(event) => update(index, { unitPrice: event.target.value === '' ? null : Number(event.target.value) })} /></td>
-                  <td className="money"><input aria-label="Line total" type="number" step="0.01" value={item.lineTotal ?? ''} onChange={(event) => update(index, { lineTotal: event.target.value === '' ? null : Number(event.target.value) })} /></td>
-                  <td className="when"><input aria-label="Expiry" type="date" value={item.expiryDate || ''} onChange={(event) => update(index, { expiryDate: event.target.value || null })} /></td>
+                  <td className="wrap" data-label="Description"><input aria-label="Description" value={item.description} onChange={(event) => update(index, { description: event.target.value })} /></td>
+                  <td className="qty" data-label="Quantity"><input aria-label="Quantity" type="number" step="0.001" value={item.quantity ?? ''} onChange={(event) => update(index, { quantity: event.target.value === '' ? null : Number(event.target.value) })} /></td>
+                  <td className="qty" data-label="Weight kg"><input aria-label="Weight, kg" type="number" step="0.001" value={item.weight ?? ''} onChange={(event) => update(index, { weight: event.target.value === '' ? null : Number(event.target.value) })} /></td>
+                  <td className="money" data-label="Price"><input aria-label="Price" type="number" step="0.01" value={item.unitPrice ?? ''} onChange={(event) => update(index, { unitPrice: event.target.value === '' ? null : Number(event.target.value) })} /></td>
+                  <td className="money" data-label="Line total"><input aria-label="Line total" type="number" step="0.01" value={item.lineTotal ?? ''} onChange={(event) => update(index, { lineTotal: event.target.value === '' ? null : Number(event.target.value) })} /></td>
+                  <td className="when" data-label="Expiry"><input aria-label="Expiry" type="date" value={item.expiryDate || ''} onChange={(event) => update(index, { expiryDate: event.target.value || null })} /></td>
                 </tr>
               ))}
             </tbody>

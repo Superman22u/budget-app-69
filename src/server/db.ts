@@ -105,6 +105,9 @@ export async function migrate(): Promise<void> {
     await pool.query('ALTER TABLE transactions ADD COLUMN family_member VARCHAR(120) NULL AFTER category')
   }
   for (const table of ['budget_entries', 'budget_set_entries']) {
+    if (!(await columnExists(table, 'cost_kind'))) {
+      await pool.query(`ALTER TABLE \`${table}\` ADD COLUMN cost_kind VARCHAR(20) NULL AFTER category`)
+    }
     if (!(await columnExists(table, 'interval_count'))) {
       await pool.query(`ALTER TABLE \`${table}\` ADD COLUMN interval_count INT NOT NULL DEFAULT 1 AFTER frequency`)
     }

@@ -216,17 +216,17 @@ export function InventoryPage() {
           <tbody>
             {items.map((item) => (
               <tr key={item.id}>
-                <td className="wrap">
+                <td className="wrap" data-label="Item">
                   {item.description}
                   {item.location ? <div className="muted">{item.location}</div> : null}
                   {item.quantity != null ? <div className="muted">qty {item.quantity}</div> : null}
                 </td>
-                <td className="wrap">{item.storeName || item.storeChain || '—'}{item.storeName && item.storeChain ? <div className="muted">{item.storeChain}</div> : null}</td>
-                <td>{item.purchasedAt || '—'}{item.receiptId ? <div><Link to={`/receipts/${item.receiptId}`}>Receipt</Link></div> : null}</td>
-                <td>{item.weight == null ? '—' : `${item.weight} kg`}</td>
-                <td>{item.pricePerKg == null ? '—' : money(item.pricePerKg)}{item.lineTotal != null ? <div className="muted">{money(item.lineTotal)}</div> : null}</td>
-                <td>{item.expiryDate || '—'} <Expiry date={item.expiryDate} /></td>
-                <td>
+                <td className="wrap" data-label="Store">{item.storeName || item.storeChain || '—'}{item.storeName && item.storeChain ? <div className="muted">{item.storeChain}</div> : null}</td>
+                <td data-label="Bought">{item.purchasedAt || '—'}{item.receiptId ? <div><Link to={`/receipts/${item.receiptId}`}>Receipt</Link></div> : null}</td>
+                <td data-label="Weight">{item.weight == null ? '—' : `${item.weight} kg`}</td>
+                <td data-label="Price / kg">{item.pricePerKg == null ? '—' : money(item.pricePerKg)}{item.lineTotal != null ? <div className="muted">{money(item.lineTotal)}</div> : null}</td>
+                <td data-label="Expiry">{item.expiryDate || '—'} <Expiry date={item.expiryDate} /></td>
+                <td data-label="">
                   <div className="row">
                     <button className="btn small secondary" type="button" onClick={() => { setEditing(item.id); setDraft(draftFrom(item)) }}>Edit</button>
                     {item.consumedAt

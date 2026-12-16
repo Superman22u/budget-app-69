@@ -234,9 +234,9 @@ export function TransactionsPage() {
           <tbody>
             {rows.map((row) => (
               <tr key={row.id} className={row.hidden ? 'tx-hidden' : undefined}>
-                <td>{row.bookingDate}{row.valueDate && row.valueDate !== row.bookingDate ? <div className="muted">value {row.valueDate}</div> : null}</td>
-                <td className="wrap">{row.description}{row.details ? <div className="muted">{row.details}</div> : null}<div className="muted">{[row.accountRef, row.cardRef, row.importFile].filter(Boolean).join(' · ')}</div></td>
-                <td className="person-cell">
+                <td data-label="Date">{row.bookingDate}{row.valueDate && row.valueDate !== row.bookingDate ? <div className="muted">value {row.valueDate}</div> : null}</td>
+                <td className="wrap" data-label="Description">{row.description}{row.details ? <div className="muted">{row.details}</div> : null}<div className="muted">{[row.accountRef, row.cardRef, row.importFile].filter(Boolean).join(' · ')}</div></td>
+                <td className="person-cell" data-label="For">
                   <select className="person-pick" title={row.familyMember || undefined} value={row.familyMember || ''} onChange={(event) => run(async () => {
                     const familyMember = event.target.value || null
                     await api(`/api/transactions/${row.id}`, { method: 'PATCH', body: JSON.stringify({ familyMember }) })
@@ -246,8 +246,8 @@ export function TransactionsPage() {
                     {(row.familyMember && !family.includes(row.familyMember) ? [row.familyMember, ...family] : family).map((item) => <option key={item}>{item}</option>)}
                   </select>
                 </td>
-                <td>{row.provider}<div className="muted">{row.sourceKind}</div></td>
-                <td>
+                <td data-label="Source">{row.provider}<div className="muted">{row.sourceKind}</div></td>
+                <td data-label="Category">
                   <select value={row.category || ''} onChange={(event) => run(async () => {
                     const nextCategory = event.target.value || null
                     await api(`/api/transactions/${row.id}`, { method: 'PATCH', body: JSON.stringify({ category: nextCategory, remember }) })
@@ -257,12 +257,12 @@ export function TransactionsPage() {
                     {categories.map((item) => <option key={item}>{item}</option>)}
                   </select>
                 </td>
-                <td className={row.amount < 0 ? 'debit' : 'credit'}>{money(row.amount, row.currency)}</td>
-                <td className={row.chfAmount != null && row.chfAmount < 0 ? 'debit' : 'credit'}>
+                <td className={row.amount < 0 ? 'debit' : 'credit'} data-label="Amount">{money(row.amount, row.currency)}</td>
+                <td className={row.chfAmount != null && row.chfAmount < 0 ? 'debit' : 'credit'} data-label="CHF">
                   {row.currency === 'CHF' ? money(row.amount) : row.chfAmount == null ? '—' : money(row.chfAmount)}
                   {row.currency !== 'CHF' && <div className="muted">{row.exchangeRate ? `rate ${rateText(row.exchangeRate)}` : 'no rate'}</div>}
                 </td>
-                {admin && <td>
+                {admin && <td data-label="Hide">
                   <label className="check hide-check">
                     <input type="checkbox" checked={row.hidden} disabled={busy} onChange={(event) => {
                       const hidden = event.target.checked
@@ -274,7 +274,7 @@ export function TransactionsPage() {
                     Hide
                   </label>
                 </td>}
-                <td className="action"><button className="btn small danger" onClick={() => run(async () => { if (!confirm('Delete this transaction?')) return; await api(`/api/transactions/${row.id}`, { method: 'DELETE' }); setRows((current) => current.filter((item) => item.id !== row.id)); setTotal((current) => Math.max(0, current - 1)) })}>Delete</button></td>
+                <td className="action" data-label=""><button className="btn small danger" onClick={() => run(async () => { if (!confirm('Delete this transaction?')) return; await api(`/api/transactions/${row.id}`, { method: 'DELETE' }); setRows((current) => current.filter((item) => item.id !== row.id)); setTotal((current) => Math.max(0, current - 1)) })}>Delete</button></td>
               </tr>
             ))}
           </tbody>

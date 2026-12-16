@@ -152,9 +152,9 @@ export function PlanPage() {
           <tbody>
             {lines.map((line) => (
               <tr key={line.id} className={[line.adjusted ? 'line-adjusted' : '', line.paidWith ? 'line-included' : ''].filter(Boolean).join(' ') || undefined}>
-                <td>{line.dueDate}</td>
-                {(data.sets || []).length > 0 && <td>{line.setName ? <span className="budget-name"><i className="legend-dot" style={{ background: setColors[(data.sets || []).findIndex((set) => set.name === line.setName) % setColors.length] }} />{line.setName}</span> : '—'}</td>}
-                <td className="wrap">
+                <td data-label="Date">{line.dueDate}</td>
+                {(data.sets || []).length > 0 && <td data-label="Budget set">{line.setName ? <span className="budget-name"><i className="legend-dot" style={{ background: setColors[(data.sets || []).findIndex((set) => set.name === line.setName) % setColors.length] }} />{line.setName}</span> : '—'}</td>}
+                <td className="wrap" data-label="Description">
                   {line.description}
                   {line.paidWith ? <span className="tag">Paid with {line.paidWith}</span> : null}
                   {line.asNeeded ? <span className="tag">As needed</span> : null}
@@ -163,7 +163,7 @@ export function PlanPage() {
                   {line.otherCardChf != null && line.otherCardChf !== 0 && <div className="muted">Other card spending {money(line.otherCardChf)}</div>}
                   {!!line.links.length && <div className="muted">{line.links.length} linked · {line.links.map((link) => link.description).slice(0, 2).join('; ')}</div>}
                 </td>
-                <td className={line.chfAmount < 0 ? 'debit' : 'credit'}>
+                <td className={line.chfAmount < 0 ? 'debit' : 'credit'} data-label="Budget">
                   {editing === line.id ? (
                     <form onSubmit={(event) => { event.preventDefault(); run(async () => { await saveAmount(line) }) }}>
                       <input className="amount-edit" type="number" min="0" step="0.01" value={draft} onChange={(event) => setDraft(event.target.value)} autoFocus />
@@ -184,10 +184,10 @@ export function PlanPage() {
                     </>
                   )}
                 </td>
-                <td className={line.actualChf != null && line.actualChf < 0 ? 'debit' : 'credit'}>{line.actualChf == null ? '—' : money(line.actualChf)}</td>
-                <td className={line.countsInBalance && line.runningBudget < 0 ? 'debit' : line.countsInBalance ? 'credit' : undefined}>{line.countsInBalance ? money(line.runningBudget) : '—'}</td>
-                <td className={line.countsInBalance && line.runningActual < 0 ? 'debit' : line.countsInBalance ? 'credit' : undefined}>{line.countsInBalance ? money(line.runningActual) : '—'}</td>
-                <td>
+                <td className={line.actualChf != null && line.actualChf < 0 ? 'debit' : 'credit'} data-label="Actual">{line.actualChf == null ? '—' : money(line.actualChf)}</td>
+                <td className={line.countsInBalance && line.runningBudget < 0 ? 'debit' : line.countsInBalance ? 'credit' : undefined} data-label="Budget balance">{line.countsInBalance ? money(line.runningBudget) : '—'}</td>
+                <td className={line.countsInBalance && line.runningActual < 0 ? 'debit' : line.countsInBalance ? 'credit' : undefined} data-label="Balance">{line.countsInBalance ? money(line.runningActual) : '—'}</td>
+                <td data-label="">
                   <div className="row">
                     <button className="btn small secondary" onClick={() => { setMatching(line); setPicked(line.links.map((link) => link.id)); setSearch(line.contactName || line.description) }}>Match</button>
                     <button className="btn small danger" disabled={busy} onClick={() => run(async () => {
